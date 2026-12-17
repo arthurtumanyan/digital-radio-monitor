@@ -1,0 +1,24 @@
+{
+  "page_size": 10,
+  "frequency": "446.2250M",
+  "gain": 0,
+  "ppm": 0,
+  "bandwidth": 12,
+  "squelch": 0,
+  "device_index": 0,
+  "decoder_mode": "dmr",
+  "stt_mode": "budget",
+  "auto_transcribe": false,
+  "emergency_keywords": [],
+  "alert_webhook_url": "",
+  "archive_dir": "/mnt/voices",
+  "file_size_limit_mb": 5,
+  "file_max_age_minutes": 15,
+  "min_recording_kb": 100,
+  "channels": [
+    {"frequency": "446.0000M", "decoder_mode": "dmr"},
+    {"frequency": "446.0750M", "decoder_mode": "dmr"},
+    {"frequency": "446.2250M", "decoder_mode": "dmr"},
+    {"frequency": "446.3000M", "decoder_mode": "dmrplus"}
+  ]
+}

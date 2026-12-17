@@ -1,0 +1,11 @@
+*.wav
+voices/
+mongo_data/
+.venv/
+runtime/
+__pycache__/
+*.pyc
+models/
+requirements-ohanasr.txt
+.env
+settings.json

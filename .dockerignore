@@ -1,0 +1,10 @@
+voices/
+build.log
+settings.json
+arrange_files.sh
+batch_converter.sh
+batch_normalize.sh
+normalize.sh
+run-rtl-dsd.sh
+DOCUMENTATION.md
+models/

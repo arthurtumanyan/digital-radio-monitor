@@ -1,0 +1,36 @@
+services:
+  dsd-server:
+    build: .
+    container_name: dsd_fme_server
+    stop_grace_period: 25s
+    ports:
+      - "8080:80"
+    volumes:
+      - ./voices:/mnt/voices
+      - ./settings.json:/mnt/settings.json
+      - ./models:/models:ro
+      - /dev:/dev
+    privileged: true
+    environment:
+      - MONGO_URL=mongodb://mongo:27017/
+      - STT_LANGUAGE=hy
+      - STT_ENGINE=auto
+      - STT_MODE=budget
+      - OHANASR_DIR=/models/ohanasr-v0.1
+      - TERM=dumb
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+      - TZ=${TZ:-UTC}
+    depends_on:
+      - mongo
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:4.4.18
+    container_name: dsd_mongo
+    # Port NOT exposed to host — no auth is configured.
+    # dsd-server reaches Mongo via the 'mongo' service name on the internal Docker network.
+    volumes:
+      - ./mongo_data:/data/db
+    security_opt:
+      - seccomp:unconfined
+    restart: unless-stopped

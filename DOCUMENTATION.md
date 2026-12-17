@@ -1,0 +1,232 @@
+# Digital Radio Monitor
+Documentation for the Web Server, SDR orchestration, and automated pipeline.
+
+## Overview
+Digital Radio Monitor is an integrated hardware/software solution that transforms a standard RTL-SDR USB dongle into a headless, web-controlled digital radio scanner and transcription service. It intercepts radio traffic using `dsd-fme`, losslessly records transmissions, creates visual web dashboards, and allows on-the-fly hardware reconfiguration—all from a browser.
+
+## Verified DMR Receiver Setup
+The currently verified decoder path is `dsd-fme` with direct RTL-SDR input. The old classic `rtl_fm | dsd` pipeline was re-tested and removed from the runtime because it did not decode this DMR signal reliably.
+
+Tested working command shape:
+
+```bash
+dsd-fme -fs -i rtl:0:445.7500M:0:0:12:0 -w /mnt/voices/voice-445.7500M-dmr-48K-<timestamp>.wav.tmp -N -o null
+```
+
+Example settings:
+
+```json
+{
+  "frequency": "446.2250M",
+  "gain": 0,
+  "ppm": 0,
+  "bandwidth": 12,
+  "squelch": 0,
+  "device_index": 0,
+  "decoder_mode": "dmr"
+}
+```
+
+Important tuning notes:
+- Use gain `0` for RTL automatic gain with `dsd-fme`.
+- Gain values are stored as real dB floats (e.g. `29.7`, not `297`).
+
+Classic `dsd` removal:
+- Classic `dsd` requires `-fr` for DMR; it does not auto-detect DMR reliably. Every classic test produced only a 44-byte WAV header for this signal.
+- Classic `dsd` was removed from the Docker build and UI/runtime configuration.
+
+## Components & Architecture
+The system is built on a containerized, decoupled architecture:
+1. **Docker entrypoint**: Starts PulseAudio for headless `dsd-fme` compatibility, then launches the Python web server.
+2. **`dsd-fme` (The Decoder)**: A C++ binary that interfaces directly with the RTL-SDR hardware, demodulates incoming RF energy, decodes digital voice protocols such as DMR, P25, and NXDN, and outputs `.wav` audio chunks.
+3. **`server/runner.py` (The Orchestrator)**: Runs `dsd-fme`, watches `settings.json`, restarts the decoder when radio settings change, rotates completed WAV files, and starts background MP3 conversion.
+4. **`server.py` (The API & Web Host)**: A native Python 3 HTTP server handling frontend static file delivery, directory browsing APIs (`/api/fs`), environment variable scraping (`/api/env`), settings APIs, and asynchronous speech-to-text transcriptions (`/api/transcribe`) through the engines in `server/stt.py`.
+5. **Frontend UI (`html/index.html`, `js/app.js`, `js/player.js`, `js/live.js`, `js/dsp.js`)**: Plain ES modules with no build step and no external assets. Views: Monitor (channel cards and live activity), Recordings (filters, search, paging), Logs and Settings, plus a docked player that draws the waveform and spectrogram of a recording on a canvas and follows the transcript while playing.
+
+### Live events
+`GET /api/events` is a server-sent event stream (one long-lived request per open tab; the server is threaded so
+streams never block other requests). Events, each with a JSON body:
+
+| Event | When | Body |
+|-------|------|------|
+| `status` | on connect and every 2 s | same as `GET /api/status` |
+| `recording` | a finished recording is in the archive | same fields as an item of `/api/audio_files` |
+| `transcribing` | a transcription starts | `{url}` |
+| `transcript` | a transcription ends | `{url, text, alerts, emergency}` or `{url, error}` |
+| `alert` | emergency keywords were found | `{file, text, keywords, timestamp}` |
+| `taps` | every 0.5 s while a listening tap is open | same list as `taps` in `/api/status` |
+| `live_transcript` | an utterance heard on a recording channel was transcribed | `{channel, time, duration, text, keywords, emergency}` (`time` is UTC) |
+
+A slow client loses events rather than slowing the server; the browser reconnects by itself and reloads lists
+from the REST API.
+
+`GET /api/audio_files` also accepts `emergency=1` (only recordings whose transcript matched a keyword).
+`GET /api/transcribe/status` returns `segments` (`[{start, end, text}]`, seconds) when the engine reports timing
+(Whisper does; OhanASR returns plain text).
+
+## Configuration & `settings.json`
+The application is entirely dynamic and avoids hardcoded values.
+Initial boot states are derived from Environment Variables, which are then saved to `settings.json` in the configured `ROOT_DIR` (e.g. `/mnt` in Docker, or `.` natively).
+
+### Core Settings
+- **`frequency`**: The active listening frequency (e.g., `439.925M`, `144.150k`).
+- **`gain`**: RTL-SDR hardware amplification (e.g., `42.1`, `12.5`). Valid RTL-SDR steps are mathematically enforced by the UI.
+- **`ppm`**: Crystal error correction for the USB dongle.
+- **`bandwidth`**: Tuner bandwidth in kHz (default `12`).
+- **`decoder_mode`**: Digital voice decoder mode passed to `dsd-fme` (default `auto`). Supported UI choices include `auto`, `legacy_auto`, `dmr`, `dmr_inverted`, `dmrplus`, `nxdn48`, `nxdn96`, `p25p1`, `p25p2`, `ysf`, `dpmr`, `dpmr_inverted`, and `provoice`.
+- **`archive_dir`**: The physical storage location for recordings.
+- **`file_size_limit_mb`**: Maximum WAV chunk size before the decoder is restarted and the file is rotated (default `5.0` MB).
+- **`file_max_age_minutes`**: Maximum age of a WAV chunk before it is rotated even if it is smaller than the size limit (default `15`, `0` disables).
+- **`stt_language`**: Language code of the recorded speech (default `hy`, Armenian).
+- **`stt_engine`**: `auto` (default), `ohanasr` or `whisper`. See *Speech-to-Text* below.
+- **`stt_mode`**: Whisper model tier — `budget` (small/CPU) or `performance` (large-v3/CUDA). Only used by the Whisper engine.
+- **`auto_transcribe`**: Boolean. When `true`, new recordings are transcribed automatically in the background.
+- **`live_transcribe`**: Boolean, default `false`. Transcribes what the recording channels hear while they record (see [Live transcript](#live-transcript)). Always `false` on ARM.
+- **`emergency_keywords`**: List of strings. Transcriptions containing any keyword are flagged as emergencies.
+- **`alert_webhook_url`**: Optional HTTP(S) endpoint. When a recording's transcript contains an emergency keyword, a
+  JSON object is POSTed to it in the background: `{"event": "recording", "file", "text", "keywords", "timestamp"}`.
+  Delivery and failures are logged. **Send test** in Settings (`POST /api/alerts/test`, optional `{"url": ...}` to try
+  an unsaved URL) posts `{"event": "test", ...}` and returns `{ok, status, error}`. Alerts come from transcripts, so
+  without speech-to-text (ARM) no alert is ever sent.
+
+### The Live Restart Engine
+To provide a smooth user experience, changing SDR settings via the UI *does not* require restarting the Docker container or the Web Server.
+- When you click "Save" in the UI, `server.py` writes the new parameters to `settings.json`.
+- `server/runner.py` runs a background tracking loop that monitors the `mtime` (last modified time) of `settings.json`.
+- If a modification is detected, `runner.py` parses the JSON. If radio parameters or `decoder_mode` changed, it cleanly kills the active `dsd-fme` binary and restarts it with the new arguments.
+- New recordings include the selected decoder token in the filename, for example `voice-436.3250M-dmr_inv-48K-...mp3`.
+
+### Settings API Security
+Only explicitly allowed settings keys are accepted by `POST /api/settings`. Unknown keys are rejected with a server-side warning and not persisted. The allowlist is defined in `_ALLOWED_SETTINGS_KEYS` in `server.py`.
+
+### Decoder Mode Mapping
+The web UI maps `decoder_mode` to `dsd-fme` switches as follows:
+- `auto`: no explicit `-f*` switch; lets `dsd-fme` auto-detect DMR BS/MS and P25.
+- `legacy_auto`: `-fa`.
+- `dmr`: `-fs`.
+- `dmrplus`: `-fs` with the pinned, patched dsd-fme build (repeater and direct mode; recordings use the `dmrplus` token).
+- `dmr_inverted`: `-fs -xr`.
+- `nxdn48`: `-fi`.
+- `nxdn96`: `-fn`.
+- `p25p1`: `-f1`.
+- `p25p2`: `-f2`.
+- `ysf`: `-fy`.
+- `dpmr`: `-fm`.
+- `dpmr_inverted`: `-fm -xd`.
+- `provoice`: `-fp`.
+
+## Speech-to-Text
+Transcription runs through one engine at a time, chosen per language. `server/stt.py` holds the engines and the
+`LANGUAGE_ENGINES` table that lists, for each language code, the engines to try in order when `stt_engine` is `auto`:
+
+| Language | Engines tried (`auto`) |
+|----------|------------------------|
+| `hy` Armenian | `ohanasr`, then `whisper` |
+| any other | `whisper` |
+
+To add a language, add a `LANGUAGE_ENGINES` entry; a language with a dedicated model also needs an engine class
+and a case in `scripts/fetch-stt-model.sh`. Setting `stt_engine` to a specific engine tries only that engine.
+If no engine loads, transcription requests return HTTP 501 and the reason is logged.
+
+### OhanASR (Armenian)
+[Metric-AI/OhanASR-v0.1](https://huggingface.co/Metric-AI/OhanASR-v0.1) is an Armenian offline recognizer.
+- **Access**: the model is gated. Accept its conditions on Hugging Face with your account, create a read token,
+  then run `HF_TOKEN=<token> scripts/fetch-stt-model.sh hy`. The weights (about 9 GB) go to `models/ohanasr-v0.1/`,
+  and the model's Python requirements are copied to `requirements-ohanasr.txt`. Both are git-ignored.
+- **Python**: its loader (`omnilingual-asr` 0.2.0) needs Python 3.10 or 3.11. The Docker image (Ubuntu 22.04)
+  ships Python 3.10.
+- **Docker**: rebuild the image after the download so it installs `requirements-ohanasr.txt`. Compose mounts
+  `./models` read-only at `/models` and sets `OHANASR_DIR=/models/ohanasr-v0.1`.
+- **Local run**: `run-local-server.sh` installs the requirements file and sets `OHANASR_DIR` when the folder exists.
+- **Hardware**: float32 weights, about 9 GB; expect slow CPU decoding. On CUDA the loader uses bfloat16.
+- **Audio**: every recording (WAV or MP3) is converted with `ffmpeg` to 16 kHz mono WAV before decoding.
+  Recordings up to 35 s decode in one pass; longer ones are split at quiet points by the model's own loader.
+- **License**: CC BY-NC 4.0 (non-commercial use, with attribution).
+
+### Whisper
+`faster-whisper`, multilingual, used for every language without a dedicated model and as the fallback for Armenian.
+- **`budget` mode**: Uses the `small` int8 CPU model.
+- **`performance` mode**: Uses the `large-v3` float16 CUDA model on high-end hardware, falling back to CPU int8
+  and then to `small` if loading fails.
+
+Speech-to-text is disabled on ARM (Raspberry Pi); the system then runs in audio-archive-only mode.
+
+The engine is loaded under a double-checked lock (`_stt_lock`) so only one thread loads model weights. Changing
+`stt_language`, `stt_engine` or `stt_mode` drops the loaded engine; the next transcription loads the new one.
+The auto-transcription worker dispatches each file as an independent background thread; manual
+`/api/transcribe` requests compete fairly on the same `_transcribe_lock` queue. Each transcript
+(`<recording>.transcript.json`) records the `engine` that produced it.
+
+### Live listening
+Live audio never touches the recorder: decoded voice is read back from the file dsd-fme is writing, and analog FM
+taps and the band spectrum are extra `csdr` chains fed from the same `rtl_sdr` fan-out as the channels.
+
+| Request | Answer |
+|---------|--------|
+| `GET /api/live/voice?channel=<freq>` | raw 16-bit mono PCM at 8 kHz (`X-Sample-Rate`), the decoded voice of a recording channel; both TDMA slots are mixed. It follows file rotation and ends when the channel stops recording. 404 when the channel is not recording. Works in single-channel mode too. |
+| `POST /api/live/taps` `{"frequency": "446.2625M", "squelch_db": -35}` | opens an FM tap inside the captured band (at most 2 at a time; the same frequency is shared). Returns `{id, frequency, frequency_hz, squelch_db, level_db, listeners}`. 409 outside multi-channel mode or over the limit, 400 outside the band. |
+| `POST /api/live/taps` `{"id": 1, "squelch_db": null}` | changes the squelch of an open tap (`null` opens it) |
+| `GET /api/live/tap?id=<id>` | raw 16-bit mono PCM at 8 kHz: NFM demodulated, de-emphasised, squelched |
+| `DELETE /api/live/taps?id=<id>` | closes a tap; taps nobody listens to close by themselves after 15 s |
+| `GET /api/live/spectrum` | 10 frames a second of 1024 bytes, one per bin from the lowest frequency up, value = dB × 2 + 240. Headers `X-Center-Hz`, `X-Span-Hz`, `X-Bins`. 409 outside multi-channel mode. |
+
+`GET /api/status` also carries `live` (channels whose voice can be heard now), `span_hz`, `taps` and `live_stt`
+(live transcript on). A stream
+ends when the capture it hangs on stops or restarts (for example after a settings change).
+
+### Live transcript
+With `live_transcribe` on (default off, forced off on ARM), every recording channel's voice is followed as above
+and cut into utterances: speech ends after 0.8 s of quiet or of no audio (dsd-fme writes nothing between calls),
+is cut at 25 s during long calls, and is skipped when it holds less than 0.6 s of speech. Each utterance is
+transcribed with the configured engine; live utterances take the engine before recordings that are waiting, but a
+transcription already running is not interrupted. When the engine falls behind, the oldest waiting utterances are
+dropped (logged) so the text stays current. Results go out as `live_transcript` events, and the last 50 are at
+`GET /api/live/transcripts` (`{items, enabled}`, newest first). Emergency keywords in a live line are shown in the
+page and logged; the alert store and the webhook stay driven by the finished recording's transcript, so one call
+does not send two webhooks.
+
+## Audio Streaming
+Audio files are served with full HTTP Range header support (RFC 7233 / `206 Partial Content`). This allows the player to seek within recordings without downloading the entire file. Files are streamed in 64 KB chunks rather than being loaded into memory, which prevents RAM spikes for large WAV archives.
+
+## Security Notes
+- **`/api/fs` path traversal protection**: The directory browser endpoint only allows browsing paths inside `ROOT_DIR`. Requests for paths outside this root return HTTP 403.
+- **`/api/env` allowlist**: Only the following project-relevant environment variables are returned to the browser: `FREQ`, `GAIN`, `PPM`, `BANDWIDTH`, `SQUELCH_RMS`, `INDEX`, `DECODER_MODE`, `STT_MODE`, `STT_LANGUAGE`, `STT_ENGINE`, `PORT`, `PAGE_SIZE`, `EMERGENCY_KEYWORDS`, `TERM`, `TZ`. Connection strings, tokens, and system variables are never exposed.
+- **MongoDB**: Port 27017 is **not** exposed to the host. The `dsd-server` container reaches MongoDB via the `mongo` service name on the internal Docker network.
+- **No `GIT_SSL_NO_VERIFY`**: TLS certificate verification is not disabled in the runtime image.
+
+## Environment Variables Reference
+If running via Docker, provide these in your `docker run --env` arguments:
+* `ROOT_DIR`: Base mapping for settings. defaults to `/mnt` inside docker, `.` outside.
+* `PORT`: Web server listen port (default `80`).
+* `PAGE_SIZE`: Number of recordings to show per page in the UI (default `10`).
+* `EMERGENCY_KEYWORDS`: Comma-separated strings that flag a transcription row red in the UI (e.g. `fire,help,sos`).
+* `STT_MODE`: `budget` or `performance` (Whisper only).
+* `STT_LANGUAGE`: Boot default for `stt_language` (default `hy`).
+* `STT_ENGINE`: Boot default for `stt_engine` (default `auto`).
+* `OHANASR_DIR`: Folder holding the downloaded OhanASR model (`ohanasr.py`, weights, tokenizer).
+* `HF_TOKEN`: Hugging Face read token, used only by `scripts/fetch-stt-model.sh`.
+* `DECODER_MODE`: Boot fallback for the digital voice decoder mode if `settings.json` is missing.
+* `FREQ`, `GAIN`, `INDEX`, `PPM`: Boot fallback defaults for the RTL-SDR if `settings.json` is missing.
+* `TZ`: Container timezone (default `UTC`). It also names the dated archive folders; with Docker Compose set it in a `.env` file next to the compose file.
+
+## Dependency Versions
+Python dependencies are pinned in `requirements.txt`:
+- `pymongo>=4.6,<5`
+- `python-magic>=0.4.27`
+- `faster-whisper>=1.0.1`
+
+OhanASR's dependencies come from the model repository itself (`requirements-ohanasr.txt`, written by
+`scripts/fetch-stt-model.sh`).
+
+## Tests
+```bash
+python3 -m pip install soundfile
+python3 -m unittest discover -s tests
+```
+The unit tests use stand-ins for the OhanASR loader and `faster-whisper`, so no model download is needed; they
+need `ffmpeg` on the `PATH`. `test_runner.sh` builds the Docker image and checks the running server.
+
+The Dockerfile also installs these via `pip3` directly during the image build.
+
+## Crash Loop Protection
+`runner.py` uses a combined criterion to detect `dsd-fme` crash loops: the process must have exited with a **non-zero return code** *and* within **3 seconds**. A legitimately short transmission (< 3 s silence period) that exits cleanly (return code 0) is retained and processed normally. Crashed recordings are discarded and the loop sleeps 10 seconds before retrying.

@@ -1,0 +1,108 @@
+diff -ru a/include/dsd.h b/include/dsd.h
+--- a/include/dsd.h
++++ b/include/dsd.h
+@@ -714,6 +714,7 @@
+   char slot1light[8];
+   char slot2light[8];
+   int directmode;
++  int dmr_dm_ts; //owrx-dmrplus: direct mode timeslot from the sync pattern (1/2), 0 otherwise
+ 
+   int dmr_stereo_payload[144];    //load up 144 dibit buffer for every single DMR TDMA frame
+   int data_header_blocks[2];      //collect number of blocks to follow from data header per slot
+diff -ru a/src/dmr_ms.c b/src/dmr_ms.c
+--- a/src/dmr_ms.c
++++ b/src/dmr_ms.c
+@@ -566,6 +566,7 @@
+   if (state->dmr_color_code != 16)
+     fprintf (stderr, "| Color Code=%02d ", state->dmr_color_code);
+   else fprintf (stderr, "| Color Code=XX ");
++  if (state->dmr_dm_ts) fprintf (stderr, "| DM TS%d ", state->dmr_dm_ts); //owrx-dmrplus
+   fprintf (stderr, "| VC* ");
+   fprintf (stderr, "\n");
+ 
+@@ -689,6 +690,7 @@
+   if (state->dmr_color_code != 16)
+     fprintf (stderr, "| Color Code=%02d ", state->dmr_color_code);
+   else fprintf (stderr, "| Color Code=XX ");
++  if (state->dmr_dm_ts) fprintf (stderr, "| DM TS%d ", state->dmr_dm_ts); //owrx-dmrplus
+ 
+   sprintf(state->slot1light, "%s", "");
+   sprintf(state->slot2light, "%s", "");
+diff -ru a/src/dsd_frame_sync.c b/src/dsd_frame_sync.c
+--- a/src/dsd_frame_sync.c
++++ b/src/dsd_frame_sync.c
+@@ -759,6 +759,7 @@
+               state->max = ((state->max) + lmax) / 2;
+               state->min = ((state->min) + lmin) / 2;
+               //state->directmode = 0;
++              state->dmr_dm_ts = 0; //owrx-dmrplus
+               //fprintf (stderr, "DMR MS Data");
+               if (opts->inverted_dmr == 0) //opts->inverted_dmr
+               {
+@@ -790,6 +791,7 @@
+               state->max = ((state->max) + lmax) / 2;
+               state->min = ((state->min) + lmin) / 2;
+               //state->directmode = 0;
++              state->dmr_dm_ts = 0; //owrx-dmrplus
+               //fprintf (stderr, "DMR MS VOICE\n");
+               if (opts->inverted_dmr == 0) //opts->inverted_dmr
+               {
+@@ -823,6 +825,7 @@
+               state->max = ((state->max) + (lmax)) / 2;
+               state->min = ((state->min) + (lmin)) / 2;
+               state->directmode = 0;
++              state->dmr_dm_ts = 0; //owrx-dmrplus
+               if (opts->inverted_dmr == 0)
+               {
+                 // data frame
+@@ -860,6 +863,7 @@
+               state->min = ((state->min) + (lmin)) / 2;
+               //state->currentslot = 0;
+               state->directmode = 1;  //Direct mode
++              state->dmr_dm_ts = 1; //owrx-dmrplus
+               if (opts->inverted_dmr == 0)
+               {
+                 // data frame
+@@ -897,6 +901,7 @@
+               state->min = ((state->min) + (lmin)) / 2;
+               //state->currentslot = 1;
+               state->directmode = 1;  //Direct mode
++              state->dmr_dm_ts = 2; //owrx-dmrplus
+               if (opts->inverted_dmr == 0)
+               {
+                 // data frame
+@@ -934,6 +939,7 @@
+               state->max = ((state->max) + lmax) / 2;
+               state->min = ((state->min) + lmin) / 2;
+               state->directmode = 0;
++              state->dmr_dm_ts = 0; //owrx-dmrplus
+               if (opts->inverted_dmr == 0)
+               {
+                 // voice frame
+@@ -972,6 +978,7 @@
+               state->min = ((state->min) + lmin) / 2;
+               //state->currentslot = 0;
+               state->directmode = 1;  //Direct mode
++              state->dmr_dm_ts = 1; //owrx-dmrplus
+               if (opts->inverted_dmr == 0) //&& opts->dmr_stereo == 1
+               {
+                 // voice frame
+@@ -1008,6 +1015,7 @@
+               state->min = ((state->min) + lmin) / 2;
+               // state->currentslot = 1;
+               state->directmode = 1;  //Direct mode
++              state->dmr_dm_ts = 2; //owrx-dmrplus
+               if (opts->inverted_dmr == 0) //&& opts->dmr_stereo == 1
+               {
+                 // voice frame
+diff -ru a/src/dsd_main.c b/src/dsd_main.c
+--- a/src/dsd_main.c
++++ b/src/dsd_main.c
+@@ -1361,6 +1361,7 @@
+    #endif
+  
+    state->dmr_color_code = 16;
++  state->dmr_dm_ts = 0; //owrx-dmrplus
+    state->dmr_t3_syscode = 0;
+  
+    //TODO: Test this in different environments before pushing it out

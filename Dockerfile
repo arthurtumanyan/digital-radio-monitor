@@ -1,0 +1,84 @@
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+ENV EDITOR=/usr/bin/vim
+# TZ set via ENV so it works even when tzdata is not yet installed; override at run time (compose: TZ in .env)
+ENV TZ=UTC
+
+# ── System dependencies ────────────────────────────────────────────────────────
+RUN apt-get -qy update && apt-get -qy full-upgrade && \
+    apt-get -qy install \
+    git make cmake build-essential gcc g++ pkg-config \
+    tzdata libsndfile-dev fftw-dev liblapack-dev \
+    portaudio19-dev ffmpeg curl wget \
+    libitpp-dev libusb-1.0-0-dev libfftw3-dev libsamplerate0-dev \
+    rtl-sdr librtlsdr-dev \
+    mpg123 sox socat tmux dos2unix patch \
+    python3 python3-pip ntp inotify-tools \
+    libncurses5 libncurses5-dev libncursesw5-dev \
+    libcodec2-dev libpulse-dev pulseaudio pulsemixer \
+    libavformat-dev libavcodec-dev libavdevice-dev \
+    libavutil-dev libavfilter-dev libswscale-dev libswresample-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+# ── dsd-fme (Digital Speech Decoder – Florida Man Edition) ────────────────────
+# Provides P25 Ph2, YSF, M17, EDACS, C4FM, NXDN, DMR stereo + direct mode, trunking, LRRP/GPS.
+# dsd-fme pinned to the revision tested with the OpenWebRX DMR+ build, with patches/*.patch
+# (direct-mode timeslot). mbelib is linked in statically, so the image's own mbelib is not used.
+ARG MBELIB_REV=30dc79074ca022366a27d705b8023011d9600339
+ARG DSDFME_REV=587181f4dea29f1ce73758f7f0e6f940b5c5a028
+COPY patches /tmp/patches
+RUN cd /tmp && \
+    curl -sfL https://codeload.github.com/lwvmobile/mbelib/tar.gz/$MBELIB_REV | tar xz && \
+    curl -sfL https://codeload.github.com/lwvmobile/dsd-fme/tar.gz/$DSDFME_REV | tar xz && \
+    for p in /tmp/patches/*.patch; do patch -d dsd-fme-$DSDFME_REV -p1 < "$p"; done && \
+    cmake -S mbelib-$MBELIB_REV -B mbe -DCMAKE_BUILD_TYPE=Release && make -C mbe -j$(nproc) mbe-static && \
+    cmake -S dsd-fme-$DSDFME_REV -B dsd -DCMAKE_BUILD_TYPE=Release \
+        -DMBE_INCLUDE_DIR=/tmp/mbelib-$MBELIB_REV -DMBE_LIBRARY=/tmp/mbe/libmbe.a && \
+    make -C dsd -j$(nproc) dsd-fme && install -m 755 dsd/dsd-fme /usr/local/bin/dsd-fme && \
+    cd /tmp && rm -rf mbe dsd mbelib-* dsd-fme-* patches
+
+# ── csdr (ha7ilm) — wideband channelizer for multi-channel capture ────────────
+RUN cd /tmp && git clone https://github.com/ha7ilm/csdr && cd csdr && \
+    (make -j$(nproc) || (sed -i 's/-mfpu=neon-vfpv4//; s/-mfloat-abi=hard//' Makefile && make -j$(nproc))) && \
+    make install && ldconfig && cd /tmp && rm -rf csdr
+
+# ── Python server dependencies ─────────────────────────────────────────────────
+RUN pip3 install python-magic pymongo
+
+# ── STT engine: faster-whisper ────────────────────────────────────────────────
+# Mode controlled at runtime via STT_MODE env var:
+#   budget      → small model, CPU int8      (x86_64)
+#   performance → large-v3-turbo-armenian, CUDA float16 (NVIDIA GPU)
+# Disabled on ARM architectures (armv7l, aarch64 / Raspberry Pi) due to installation issues
+RUN ARCH=$(uname -m); \
+    if echo "$ARCH" | grep -qE '^(arm|aarch64)'; then \
+        echo "ARM architecture detected ($ARCH) - skipping faster-whisper installation"; \
+    else \
+        pip3 install "Cython<3" "av<12" && \
+        pip3 install faster-whisper && \
+        python3 -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8')"; \
+    fi
+
+# ── STT engine: OhanASR (Armenian) ────────────────────────────────────────────
+# Its Python dependencies are installed only when scripts/fetch-stt-model.sh hy
+# has written requirements-ohanasr.txt; requirements.txt is listed so the COPY
+# still has a source when that file is absent. The model is mounted at runtime
+# (see docker-compose.yml), not baked into the image. Skipped on ARM, like Whisper.
+COPY requirements.txt requirements-ohanasr.tx[t] /tmp/stt/
+RUN ARCH=$(uname -m); \
+    if [ -f /tmp/stt/requirements-ohanasr.txt ] && ! echo "$ARCH" | grep -qE '^(arm|aarch64)'; then \
+        pip3 install -r /tmp/stt/requirements-ohanasr.txt; \
+    fi; \
+    rm -rf /tmp/stt
+
+# ── Setup ──────────────────────────────────────────────────────────────────────
+RUN mkdir -p /mnt
+
+COPY server /server
+WORKDIR /mnt
+
+EXPOSE 80
+HEALTHCHECK --interval=5s --timeout=3s CMD curl --fail http://localhost:80/health || exit 1
+# Setup a dummy pulseaudio daemon because DSD-FME strictly refuses to run without a valid sound server
+# even when -o null is passed. Clean up stale PID files first so restarts don't fail.
+ENTRYPOINT ["/bin/sh", "-c", "rm -f /tmp/pulse-* /run/pulse/pid 2>/dev/null; pulseaudio -D --system --disallow-exit --disable-shm --exit-idle-time=-1 && exec python3 -u /server/server.py"]

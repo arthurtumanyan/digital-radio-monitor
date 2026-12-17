@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Digital Radio Monitor</title>
+  <meta name="description" content="Digital radio monitor: live channels, recordings, transcripts and alerts." />
+  <meta name="theme-color" content="#0b1020" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Digital Radio Monitor" />
+  <link rel="stylesheet" href="/css/app.css" />
+  <script>
+    (function () {
+      var t = localStorage.getItem('dsd-theme');
+      if (t) document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M3 12h3l3-8 4 16 3-8h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 17l6-5-6-5M12 19h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-theme" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 21l-4.3-4.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z" fill="currentColor"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z" fill="currentColor"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z" fill="currentColor"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <div id="offline-bar" class="offline-bar" hidden>Offline: showing the last loaded data.</div>
+
+  <header class="topbar">
+    <a class="brand" href="#/monitor" aria-label="Digital Radio Monitor home">
+      <span class="brand-mark" aria-hidden="true"><svg><use href="#i-monitor"/></svg></span>
+      <span class="brand-name">Digital Radio Monitor</span>
+    </a>
+    <label class="search">
+      <svg aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="search-input" type="search" placeholder="Search transcripts and file names" autocomplete="off" aria-label="Search recordings" />
+      <kbd>/</kbd>
+    </label>
+    <div class="topbar-actions">
+      <button id="live-pill" class="live-pill" type="button" hidden><span class="dot"></span><span>Listening</span></button>
+      <span id="conn" class="conn" title="Live connection to the server"><span class="dot"></span><span class="conn-label">Connecting</span></span>
+      <button id="alerts-btn" class="icon-btn" type="button" aria-label="Alerts">
+        <svg><use href="#i-bell"/></svg><span id="alert-count" class="badge" hidden>0</span>
+      </button>
+      <button id="theme-btn" class="icon-btn" type="button" aria-label="Switch light or dark theme"><svg><use href="#i-theme"/></svg></button>
+    </div>
+  </header>
+
+  <nav class="rail" aria-label="Sections">
+    <a href="#/monitor" data-view="monitor"><svg><use href="#i-monitor"/></svg><span>Monitor</span></a>
+    <a href="#/recordings" data-view="recordings"><svg><use href="#i-list"/></svg><span>Recordings</span></a>
+    <a href="#/logs" data-view="logs"><svg><use href="#i-terminal"/></svg><span>Logs</span></a>
+    <a href="#/settings" data-view="settings"><svg><use href="#i-gear"/></svg><span>Settings</span></a>
+  </nav>
+
+  <main id="main">
+    <!-- Monitor -->
+    <section id="view-monitor" class="view" hidden>
+      <div class="page-head">
+        <div>
+          <h1>Monitor</h1>
+          <p id="mon-summary" class="muted">Loading capture status...</p>
+        </div>
+      </div>
+      <div id="channel-grid" class="channel-grid"></div>
+      <div id="band-card" class="card band-card" hidden>
+        <div class="card-head">
+          <div><h2>Band</h2><span id="band-info" class="muted small mono"></span></div>
+          <form id="tap-form" class="tap-form">
+            <input id="tap-freq" class="input mono" type="text" inputmode="decimal" placeholder="MHz, e.g. 446.2625" aria-label="Frequency to listen to" />
+            <button class="btn primary" type="submit">Listen</button>
+          </form>
+        </div>
+        <div class="band-wrap">
+          <canvas id="band-canvas" class="band-canvas" aria-label="Spectrum and waterfall of the captured band. Click a frequency to listen to it."></canvas>
+          <div id="band-hover" class="band-hover" hidden></div>
+        </div>
+        <p class="muted small band-note">Click a recording channel to hear its decoded voice, or anywhere else to listen to it as analog FM. Recording goes on either way.</p>
+      </div>
+      <div class="mon-columns">
+        <div id="listen-card" class="card" hidden>
+          <div class="card-head"><h2>Listening</h2><span class="muted small">Live audio while the recorder keeps running</span></div>
+          <div id="listen-list" class="listen-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Live transcript</h2><span class="muted small">What the recording channels hear, as it is said</span></div>
+          <ol id="live-text" class="feed"><li class="feed-empty muted">Waiting for speech.</li></ol>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Activity</h2><span class="muted small">Recordings, transcripts and alerts as they happen</span></div>
+          <ol id="activity-feed" class="feed"><li class="feed-empty muted">Nothing new since this page opened.</li></ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- Recordings -->
+    <section id="view-recordings" class="view" hidden>
+      <div class="page-head">
+        <div>
+          <h1>Recordings</h1>
+          <p id="rec-count" class="muted"></p>
+        </div>
+        <div class="page-actions">
+          <label class="toggle" id="flt-emergency-label" title="Show only recordings whose transcript contains one of the emergency keywords (Settings, Alerts)"><input id="flt-emergency" type="checkbox" /><span>Only with emergency keywords</span></label>
+        </div>
+      </div>
+      <div id="freq-chips" class="chips" role="group" aria-label="Filter by frequency"></div>
+      <div id="rec-list" class="rec-list" role="list"></div>
+      <div id="rec-pager" class="pager"></div>
+    </section>
+
+    <!-- Logs -->
+    <section id="view-logs" class="view" hidden>
+      <div class="page-head">
+        <div><h1>Logs</h1><p class="muted">Decoder and capture output</p></div>
+        <div class="page-actions">
+          <select id="log-source" class="input" aria-label="Log source"><option value="all">All sources</option></select>
+          <input id="log-filter" class="input" type="search" placeholder="Filter lines" aria-label="Filter lines" />
+          <label class="toggle"><input id="log-pause" type="checkbox" /><span>Pause</span></label>
+        </div>
+      </div>
+      <pre id="log-output" class="log-output" tabindex="0"></pre>
+    </section>
+
+    <!-- Settings -->
+    <section id="view-settings" class="view" hidden>
+      <div class="page-head">
+        <div><h1>Settings</h1><p class="muted">Radio changes restart the decoders; file limits apply live.</p></div>
+      </div>
+      <form id="settings-form" class="settings" autocomplete="off" novalidate>
+        <div class="card">
+          <div class="card-head"><h2>Channels</h2><span id="channels-summary" class="muted small"></span></div>
+          <p class="muted small">One dongle records several channels inside a 700 kHz window. Leave the list empty to record a single frequency.
+            Per channel: decoder mode, fine tune (Hz), filter bandwidth and squelch (dB on the level scale shown under the row, empty = off; changes apply without restarting).</p>
+          <div id="channel-rows" class="channel-rows"></div>
+          <p id="channels-error" class="form-error" hidden></p>
+          <button id="add-channel-btn" type="button" class="btn">Add channel</button>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Radio</h2></div>
+          <p id="rtl-mode-note" class="mode-note small" role="status"></p>
+          <div class="grid">
+            <label class="field"><span>Frequency (single-channel mode)</span>
+              <span class="joined"><input id="s-frequency" class="input" inputmode="decimal" placeholder="446.2250" />
+                <select id="s-frequency-unit" class="input" aria-label="Unit"><option value="Hz">Hz</option><option value="k">kHz</option><option value="M" selected>MHz</option><option value="G">GHz</option></select></span>
+            </label>
+            <label class="field"><span>Decoder mode (single-channel mode)</span>
+              <select id="s-decoder-mode" class="input">
+                <option value="auto">Auto: DMR/P25 frame sync</option>
+                <option value="legacy_auto">Legacy auto: old broad detector</option>
+                <option value="dmr">DMR: normal polarity</option>
+                <option value="dmr_inverted">DMR: inverted polarity</option>
+                <option value="dmrplus">DMR+: repeater + direct mode (simplex)</option>
+                <option value="nxdn48">NXDN48: 6.25 kHz channels</option>
+                <option value="nxdn96">NXDN96: 12.5 kHz channels</option>
+                <option value="p25p1">P25 Phase 1</option>
+                <option value="p25p2">P25 Phase 2</option>
+                <option value="ysf">YSF</option>
+                <option value="dpmr">dPMR: normal polarity</option>
+                <option value="dpmr_inverted">dPMR: inverted polarity</option>
+                <option value="provoice">ProVoice</option>
+              </select>
+            </label>
+            <label class="field"><span>Gain (dB)</span>
+              <span class="joined"><select id="s-gain" class="input"></select>
+                <input id="s-gain-custom" class="input" type="number" step="0.1" min="0" max="60" hidden aria-label="Custom gain" /></span>
+            </label>
+            <label class="field"><span>PPM correction</span><input id="s-ppm" class="input" type="number" step="1" /></label>
+            <label class="field"><span>Squelch (single-channel mode, RMS, 0 = off)</span><input id="s-squelch" class="input" type="number" min="0" step="1" /></label>
+            <label class="field"><span>Bandwidth (single-channel mode)</span>
+              <select id="s-bandwidth" class="input"><option value="8">8 kHz: narrowband</option><option value="12">12 kHz: standard</option><option value="16">16 kHz: wide</option><option value="24">24 kHz: very wide</option></select>
+            </label>
+            <label class="field"><span>SDR device</span><select id="s-device-index" class="input"></select>
+              <small id="sdr-warning" class="form-warn" hidden>rtl_test found no RTL-SDR device.</small></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Recording files</h2></div>
+          <div class="grid">
+            <label class="field wide"><span>Archive folder</span>
+              <span class="joined"><input id="s-archive-dir" class="input" /><button id="browse-dir-btn" type="button" class="btn">Browse</button></span>
+            </label>
+            <label class="field"><span>Split file at size (MB)</span><input id="s-file-size" class="input" type="number" min="0.1" step="0.1" /></label>
+            <label class="field"><span>Split file after (minutes, 0 = never)</span><input id="s-file-age" class="input" type="number" min="0" step="1" /></label>
+            <label class="field"><span>Discard recordings smaller than (KB, 0 = keep all)</span><input id="s-min-kb" class="input" type="number" min="0" step="10" /></label>
+            <label class="field"><span>Recordings per page</span><input id="s-page-size" class="input" type="number" min="5" max="200" step="1" /></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Speech to text</h2><span id="stt-note" class="muted small"></span></div>
+          <div class="grid">
+            <label class="field"><span>Language</span>
+              <select id="s-stt-language" class="input"><option value="hy">Armenian</option><option value="ru">Russian</option><option value="en">English</option></select>
+            </label>
+            <label class="field"><span>Engine</span>
+              <select id="s-stt-engine" class="input"><option value="auto">Auto: best installed engine</option><option value="ohanasr">OhanASR: Armenian model</option><option value="whisper">Whisper: multilingual</option></select>
+            </label>
+            <label class="field"><span>Whisper model</span>
+              <select id="s-stt-mode" class="input"><option value="budget">Budget: small model on CPU</option><option value="performance">Performance: large model on NVIDIA GPU</option></select>
+            </label>
+            <label class="toggle field-toggle"><input id="s-auto-transcribe" type="checkbox" /><span>Transcribe new recordings automatically</span></label>
+            <label class="toggle field-toggle"><input id="s-live-transcribe" type="checkbox" /><span>Live transcript: write down what the channels hear while they record (uses a lot of CPU)</span></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Alerts</h2></div>
+          <div class="grid">
+            <label class="field"><span>Emergency keywords (one per line)</span><textarea id="s-keywords" class="input" rows="4"></textarea></label>
+            <label class="field"><span>Webhook URL (JSON POST for every recording with emergency keywords)</span>
+              <span class="joined"><input id="s-webhook" class="input" type="url" placeholder="https://" /><button id="webhook-test-btn" type="button" class="btn">Send test</button></span>
+              <small id="webhook-result" class="muted" role="status"></small></label>
+          </div>
+        </div>
+
+        <div class="save-bar">
+          <span id="settings-msg" class="settings-msg" role="status"></span>
+          <button id="reload-settings-btn" type="button" class="btn">Discard changes</button>
+          <button type="submit" class="btn primary">Save</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <aside id="alerts-drawer" class="drawer" hidden aria-label="Alerts">
+    <div class="drawer-head"><h2>Alerts</h2><button id="alerts-close" class="icon-btn" type="button" aria-label="Close alerts"><svg><use href="#i-close"/></svg></button></div>
+    <ol id="alerts-list" class="feed"></ol>
+  </aside>
+
+  <section id="player" class="player" hidden aria-label="Player">
+    <audio preload="auto"></audio>
+    <div class="pl-head">
+      <div class="pl-info"><strong class="pl-title"></strong><span class="pl-meta muted"></span></div>
+      <div class="pl-transport">
+        <button class="icon-btn pl-prev" type="button" aria-label="Previous recording"><svg><use href="#i-prev"/></svg></button>
+        <button class="pl-play" type="button" aria-label="Play"><svg class="ic-play"><use href="#i-play"/></svg><svg class="ic-pause"><use href="#i-pause"/></svg></button>
+        <button class="icon-btn pl-next" type="button" aria-label="Next recording"><svg><use href="#i-next"/></svg></button>
+        <span class="pl-time mono">0:00 / 0:00</span>
+      </div>
+      <div class="pl-tools">
+        <select class="input pl-speed" aria-label="Playback speed"><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select>
+        <input class="pl-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume" />
+        <label class="toggle small"><input class="pl-autonext" type="checkbox" /><span>Auto next</span></label>
+        <button class="btn pl-transcribe" type="button">Transcribe</button>
+        <a class="icon-btn pl-download" aria-label="Download recording"><svg><use href="#i-download"/></svg></a>
+        <button class="icon-btn pl-close" type="button" aria-label="Close player"><svg><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="pl-body">
+      <div class="pl-visual">
+        <canvas class="pl-canvas" aria-label="Waveform and spectrogram: click to seek, scroll to zoom, drag to pan"></canvas>
+        <div class="pl-zoom">
+          <button class="btn pl-zoom-out" type="button" aria-label="Zoom out">&minus;</button>
+          <button class="btn pl-zoom-fit" type="button">Fit</button>
+          <button class="btn pl-zoom-in" type="button" aria-label="Zoom in">+</button>
+        </div>
+        <p class="pl-status muted" hidden></p>
+        <canvas class="pl-overview" aria-hidden="true"></canvas>
+      </div>
+      <div class="pl-transcript" aria-label="Transcript"></div>
+    </div>
+  </section>
+
+  <dialog id="dir-dialog" class="dialog">
+    <form method="dialog">
+      <h2>Choose archive folder</h2>
+      <p id="dir-current" class="mono small"></p>
+      <ul id="dir-list" class="dir-list"></ul>
+      <div class="dialog-actions">
+        <button value="cancel" class="btn">Cancel</button>
+        <button value="select" class="btn primary">Use this folder</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
