@@ -10,6 +10,7 @@ import json
 import shutil
 
 import calls
+import talkgroups
 from channelizer import (
     ChannelFeed, SdrSource, PlanError, plan_channels, missing_binaries, AUDIO_RATE, channel_enabled,
 )
@@ -162,6 +163,7 @@ class DSDRunner:
         self._live_wav = {}             # channel label -> WAV file dsd-fme is writing now
         self._live_calls = {}           # channel label -> per-call folder dsd-fme writes into (call mode)
         self._capture = (None, None)    # (SdrSource, center_hz) while multi-channel capture runs
+        self.lists = talkgroups.Lists(os.path.join(root_dir, "talkgroups.json"))
 
         self.log_queue.append("[system] DSDRunner initialized in memory.")
 
@@ -583,6 +585,10 @@ class DSDRunner:
         who = f"TG {meta['talkgroup']} from {meta['source']}" if meta["talkgroup"] is not None else "unknown call"
         if duration < min_s:
             os.remove(path)
+            return
+        if not self.lists.records(meta["talkgroup"], s.get("record_unknown_talkgroups", True)):
+            os.remove(path)
+            self.log_queue.append(f"[{freq}] Not recorded: {who} ({duration:.1f} s), talkgroup is set not to record.")
             return
         if meta["encrypted"] and not s.get("keep_encrypted_calls", True):
             os.remove(path)

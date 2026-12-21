@@ -3,6 +3,7 @@ Digital Radio Monitor – Web Server
 REST API, server-sent events + file-based settings persistence (settings.json).
 """
 
+import csv
 import html
 import http.server
 import ipaddress
@@ -33,6 +34,7 @@ from live import LiveHub, VOICE_RATE
 from live_stt import EngineTurns, LiveTranscriber
 import stt
 import events
+import talkgroups
 from events import EventBus
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -117,6 +119,7 @@ HTML_DIR     = os.path.join(STATIC_DIR, "html")
 # Resolved after settings load.
 ROOT_DIR     = os.environ.get("ROOT_DIR", "/mnt" if os.path.exists("/.dockerenv") else ".")
 SETTINGS_FILE = os.path.join(ROOT_DIR, "settings.json")
+lists = talkgroups.Lists(os.path.join(ROOT_DIR, "talkgroups.json"))
 
 # ── Default settings (overridden by env vars at first boot, then by saved JSON) ─
 _DEFAULT_SETTINGS = {
@@ -153,6 +156,7 @@ _DEFAULT_SETTINGS = {
     "min_call_seconds": 1.0,      # call mode: shorter calls are deleted
     "max_call_seconds": 0,        # call mode: longer calls are split into parts (0 = never)
     "keep_encrypted_calls": True,  # call mode: False deletes calls the decoder marks encrypted
+    "record_unknown_talkgroups": True,  # call mode: False keeps only talkgroups listed in talkgroups.json
 }
 
 # ── Settings store (in-memory, mirrored to disk) ───────────────────────────────
@@ -203,6 +207,7 @@ _ALLOWED_SETTINGS_KEYS = {
     "live_transcribe",
     "emergency_keywords", "alert_webhook_url", "archive_dir", "file_size_limit_mb", "file_max_age_minutes",
     "channels", "min_recording_kb", "recording_mode", "min_call_seconds", "max_call_seconds", "keep_encrypted_calls",
+    "record_unknown_talkgroups",
 }
 RECORDING_MODES = ("slices", "calls")
 
@@ -233,7 +238,7 @@ def update_settings(partial: dict):
         int_fields = {"page_size", "ppm", "bandwidth", "squelch", "device_index"}
         float_fields = {"gain", "file_size_limit_mb", "file_max_age_minutes", "min_recording_kb",
                         "min_call_seconds", "max_call_seconds"}
-        bool_fields = {"auto_transcribe", "live_transcribe", "keep_encrypted_calls"}
+        bool_fields = {"auto_transcribe", "live_transcribe", "keep_encrypted_calls", "record_unknown_talkgroups"}
         for k, v in partial.items():
             if k not in _ALLOWED_SETTINGS_KEYS:
                 log.warning(f"Ignoring unknown settings key: {k!r}")
@@ -504,7 +509,7 @@ def parse_filename(abs_path: str) -> dict:
         "emergency":       bool(alerts_cached),
         "is_transcribing": is_transcribing,
         "is_transcribed":  os.path.isfile(tp),
-        "call":            call,
+        "call":            lists.annotate(call),
     }
 
 
@@ -894,6 +899,10 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 self._api_live_tap(qs)
             elif p == "/api/live/spectrum":
                 self._api_live_spectrum()
+            elif p == "/api/talkgroups":
+                self._api_lists_get(qs)
+            elif p == "/api/talkgroups/export":
+                self._api_lists_export(qs)
             elif p == "/api/live/transcripts":
                 with _live_texts_lock:
                     items = list(_live_texts)
@@ -974,6 +983,10 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 self._api_live_taps_post()
             elif p == "/api/alerts/test":
                 self._api_alerts_test()
+            elif p == "/api/talkgroups":
+                self._api_lists_post()
+            elif p == "/api/talkgroups/import":
+                self._api_lists_import()
             else:
                 self.send_error(404)
         except Exception as e:
@@ -1027,6 +1040,7 @@ class Server(http.server.SimpleHTTPRequestHandler):
             docs = []
             for d in cursor:
                 d.pop("_id", None)
+                d["call"] = lists.annotate(d.get("call"))
                 abs_p = os.path.abspath(os.path.join(audio_dir(), d["filename"]))
                 with _active_transcriptions_lock:
                     d["is_transcribing"] = abs_p in _active_transcriptions
@@ -1182,6 +1196,89 @@ class Server(http.server.SimpleHTTPRequestHandler):
 
 
     # ── API: settings POST ────────────────────────────────────────────────────
+    # ── API: talkgroup and radio ID lists ─────────────────────────────────────
+    def _list_kind(self, value):
+        if value not in talkgroups.KINDS:
+            self._json(400, {"error": f"kind must be one of {', '.join(talkgroups.KINDS)}"})
+            return None
+        return value
+
+    def _read_json_object(self):
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        except Exception as e:
+            self._json(400, {"error": f"Bad request: {e}"}); return None
+        if not isinstance(body, dict):
+            self._json(400, {"error": "Bad request: expected a JSON object"}); return None
+        return body
+
+    def _api_lists_get(self, qs):
+        """?kind=talkgroups|radio_ids&q=<text in ID, name, tag, category>&offset=&limit= (at most 500)."""
+        kind = self._list_kind(qs.get("kind", ["talkgroups"])[0])
+        if not kind:
+            return
+        q = qs.get("q", [""])[0].strip().lower()
+        try:
+            offset = max(0, int(qs.get("offset", ["0"])[0]))
+            limit = min(500, max(1, int(qs.get("limit", ["200"])[0])))
+        except ValueError:
+            self._json(400, {"error": "offset and limit must be numbers"}); return
+        items = sorted(lists.items(kind), key=lambda i: (isinstance(i["id"], str), i["id"]))
+        if q:
+            items = [i for i in items if any(q in str(v).lower() for k, v in i.items() if k != "record" and v is not None)]
+        self._json(200, {"kind": kind, "total": len(items), "items": items[offset:offset + limit],
+                         "record_unknown": get_setting("record_unknown_talkgroups", True)})
+
+    def _api_lists_post(self):
+        """{"kind", "upsert": [items], "delete": [ids]}: edit single rows."""
+        body = self._read_json_object()
+        if body is None:
+            return
+        kind = self._list_kind(body.get("kind"))
+        if not kind:
+            return
+        upsert, delete = body.get("upsert") or [], body.get("delete") or []
+        if not isinstance(upsert, list) or not isinstance(delete, list) or not all(isinstance(i, dict) for i in upsert):
+            self._json(400, {"error": "upsert must be a list of objects and delete a list of IDs"}); return
+        try:
+            count = lists.change(kind, upsert=upsert, delete=delete)
+        except talkgroups.ListError as e:
+            self._json(400, {"error": str(e)}); return
+        self._json(200, {"ok": True, "total": count})
+
+    def _api_lists_import(self):
+        """{"kind", "csv": "<file text>", "replace": bool}: dsd-fme group.csv, trunk-recorder or RadioReference
+        talkgroups, trunk-recorder unit tags."""
+        body = self._read_json_object()
+        if body is None:
+            return
+        kind = self._list_kind(body.get("kind"))
+        if not kind:
+            return
+        try:
+            items = talkgroups.parse_csv(kind, str(body.get("csv", "")))
+        except (talkgroups.ListError, csv.Error) as e:
+            self._json(400, {"error": f"Could not read the file: {e}"}); return
+        count = lists.change(kind, upsert=items, replace=bool(body.get("replace")))
+        log.info(f"Imported {len(items)} {kind} ({'replacing' if body.get('replace') else 'merged'}), {count} in the list")
+        self._json(200, {"ok": True, "imported": len(items), "total": count})
+
+    def _api_lists_export(self, qs):
+        kind = self._list_kind(qs.get("kind", ["talkgroups"])[0])
+        if not kind:
+            return
+        items = sorted(lists.items(kind), key=lambda i: (isinstance(i["id"], str), i["id"]))
+        body = talkgroups.to_csv(kind, items).encode()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{kind}.csv"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _api_settings_post(self):
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))

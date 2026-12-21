@@ -86,6 +86,8 @@ Initial boot states are derived from Environment Variables, which are then saved
 - **`max_call_seconds`**: Call mode only. Longer calls are split into parts of this length (default `0`, never).
 - **`keep_encrypted_calls`**: Call mode only. `false` deletes calls the decoder marks encrypted and only logs them
   (default `true`).
+- **`record_unknown_talkgroups`**: Call mode only. `false` records only talkgroups in the talkgroup list
+  (default `true`). See [Talkgroups and radio IDs](#talkgroups-and-radio-ids).
 - **`stt_language`**: Language code of the recorded speech (default `hy`, Armenian).
 - **`stt_engine`**: `auto` (default), `ohanasr` or `whisper`. See *Speech-to-Text* below.
 - **`stt_mode`**: Whisper model tier — `budget` (small/CPU) or `performance` (large-v3/CUDA). Only used by the Whisper engine.
@@ -132,6 +134,25 @@ private, slot, colour code / NAC / RAN, talker alias, GPS) and archives the call
 - Live listening and the live transcript follow the call file being written. On a TDMA channel the two slots have
   their own files; the one written last is heard.
 - Changing `recording_mode` restarts the decoders.
+
+### Talkgroups and radio IDs
+`talkgroups.json` in `ROOT_DIR` holds two lists: talkgroups (`id`, `name`, `description`, `tag`, `category`,
+`mode`, `priority`, `record`) and radio IDs (`id`, `name`, `tag`). They name calls in the web UI and API (each
+recording's `call` gains `talkgroup_alias`, `talkgroup_tag`, `talkgroup_category`, `source_alias`, `source_tag`
+from the current lists, so renaming a talkgroup also renames its old calls) and decide what is recorded: a call to a
+talkgroup with `record: false` is deleted as soon as it ends, and with `record_unknown_talkgroups` off so is a call
+to any talkgroup not in the list. Edit them on the Talkgroups page or through the API:
+
+| Request | Answer |
+|---------|--------|
+| `GET /api/talkgroups?kind=talkgroups\|radio_ids&q=&offset=&limit=` | `{kind, total, items, record_unknown}`; `q` matches ID, name, tag, category; `limit` at most 500 |
+| `POST /api/talkgroups` `{"kind", "upsert": [items], "delete": [ids]}` | adds rows, updates the given fields of existing rows, deletes IDs |
+| `POST /api/talkgroups/import` `{"kind", "csv": "<file text>", "replace": false}` | `{imported, total}`; merges by ID, or replaces the list |
+| `GET /api/talkgroups/export?kind=` | CSV: trunk-recorder's talkgroup format, or `id,name` unit tags for radio IDs |
+
+Import reads dsd-fme `group.csv` (`DEC,Mode,Name,Tag`; mode `B` = not recorded), trunk-recorder and RadioReference
+talkgroup CSVs (by their header names; priority `-1` = not recorded) and header-less `id,name[,tag]` files such as
+trunk-recorder unit tags. Numeric IDs are stored as numbers, matching the call metadata.
 
 ### Settings API Security
 Only explicitly allowed settings keys are accepted by `POST /api/settings`. Unknown keys are rejected with a server-side warning and not persisted. The allowlist is defined in `_ALLOWED_SETTINGS_KEYS` in `server.py`.

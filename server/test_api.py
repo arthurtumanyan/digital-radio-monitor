@@ -236,6 +236,35 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.saved()["recording_mode"], "calls")
         self.post({"recording_mode": "slices", "min_call_seconds": 1, "max_call_seconds": 0, "keep_encrypted_calls": True})
 
+    def test_talkgroup_lists(self):
+        self.addCleanup(lambda: os.path.exists(os.path.join(self.tmp, "talkgroups.json"))
+                        and os.remove(os.path.join(self.tmp, "talkgroups.json")))
+        code, r = self.post({"kind": "talkgroups", "csv": "DEC,Mode,Name of Group,Tag\n9,A,Fire,F\n100,B,Noise,N\n",
+                             "replace": True}, "/api/talkgroups/import")
+        self.assertEqual((code, r["imported"], r["total"]), (200, 2, 2))
+        code, r = self.post({"kind": "radio_ids", "csv": "2501234,Engine 5\n"}, "/api/talkgroups/import")
+        self.assertEqual(r["total"], 1)
+        d = self.getj("/api/talkgroups?kind=talkgroups")
+        self.assertEqual(([i["id"] for i in d["items"]], d["total"], d["record_unknown"]), ([9, 100], 2, True))
+        self.assertEqual(self.getj("/api/talkgroups?kind=talkgroups&q=noise")["items"][0]["record"], False)
+        code, r = self.post({"kind": "talkgroups", "upsert": [{"id": 9, "name": "Fire Dispatch", "tag": "F"}],
+                             "delete": [100]}, "/api/talkgroups")
+        self.assertEqual((code, r["total"]), (200, 1))
+        code, headers, body = self.get("/api/talkgroups/export?kind=talkgroups")
+        self.assertEqual((code, headers["Content-Type"]), (200, "text/csv; charset=utf-8"))
+        self.assertIn(b"9,A,Fire Dispatch,Fire Dispatch,9,,F,", body)
+        self.assertEqual(self.raw("GET", "/api/talkgroups?kind=bogus", body=None), 400)
+        self.assertEqual(self.post({"kind": "talkgroups", "csv": "Name\nx\n"}, "/api/talkgroups/import")[0], 400)
+        self.assertEqual(self.post({"kind": "talkgroups", "upsert": "x"}, "/api/talkgroups")[0], 400)
+        day = os.path.join(self.tmp, "voices", "2026-12-22"); os.makedirs(day)
+        self.addCleanup(shutil.rmtree, day, True)
+        name = "voice-446.0000M-dmr-8K-1797851175-1797851177-9_2501234.mp3"
+        open(os.path.join(day, name), "w").close()
+        with open(os.path.join(day, name + ".call.json"), "w") as f:
+            json.dump({"talkgroup": 9, "source": 2501234}, f)
+        call = self.getj("/api/audio_files?talkgroup=9")["files"][0]["call"]
+        self.assertEqual((call["talkgroup_alias"], call["talkgroup_tag"], call["source_alias"]), ("Fire Dispatch", "F", "Engine 5"))
+
     def test_logs_api(self):
         self.assertIn("system", self.getj("/api/log_sources")["sources"])
         self.assertIsInstance(self.getj("/api/logs"), list)

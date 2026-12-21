@@ -12,6 +12,7 @@ import unittest
 import wave
 
 import calls
+import talkgroups
 from runner import DSDRunner, DECODER_MODES
 
 # Event log lines as dsd-fme 587181f writes them (watchdog_event_current + write_event_to_log_file).
@@ -251,6 +252,19 @@ class RunnerCallTests(unittest.TestCase):
         tgs = [load(p)["talkgroup"] for p in self.archived(".call.json")]
         self.assertEqual(tgs, [0])
         self.assertTrue(any("Discarded encrypted call (TG 9 from 2501234" in l for l in r.log_queue))
+
+    def test_talkgroups_set_not_to_record_are_dropped(self):
+        talkgroups.Lists(os.path.join(self.tmp, "talkgroups.json")).change(
+            "talkgroups", upsert=[{"id": 9, "name": "Fire", "record": False}])
+        r = self.runner()
+        self.record(r, lambda: any("Not recorded: TG 9" in l for l in r.log_queue) and self.archived(".call.json"))
+        self.assertEqual([load(p)["talkgroup"] for p in self.archived(".call.json")], [0])
+
+    def test_unknown_talkgroups_can_be_dropped(self):
+        talkgroups.Lists(os.path.join(self.tmp, "talkgroups.json")).change("talkgroups", upsert=[{"id": 9}])
+        r = self.runner(record_unknown_talkgroups=False)
+        self.record(r, lambda: any("Not recorded: TG 0" in l for l in r.log_queue))
+        self.assertEqual([load(p)["talkgroup"] for p in self.archived(".call.json")], [9])
 
     def test_long_calls_are_split(self):
         r = self.runner(max_call_seconds=1.0)
