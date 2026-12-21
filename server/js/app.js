@@ -80,6 +80,10 @@ const state = {
   search: '',
   freq: '',
   emergency: false,
+  talkgroup: '',
+  source: '',
+  encrypted: false,
+  callEmergency: false,
   lastByFreq: new Map(),
   alerts: [],
   taps: [],
@@ -147,7 +151,8 @@ function feed(kind, title, detail, file) {
 function onRecording(f) {
   if (f.frequency) state.lastByFreq.set(f.frequency, f.end || f.start);
   feed('rec', `New recording on ${f.frequency}`, describe(f), f);
-  if (state.view === 'recordings' && state.page === 1 && !state.search && !state.emergency && (!state.freq || state.freq === f.frequency)) {
+  if (state.view === 'recordings' && state.page === 1 && !state.search && !state.emergency && !callFilterActive()
+      && (!state.freq || state.freq === f.frequency)) {
     loadRecordings();
   }
   if (state.status) renderStatus(state.status);
@@ -594,6 +599,10 @@ async function loadRecordings() {
   if (state.search) q.set('search', state.search);
   if (state.freq) q.set('frequency', state.freq);
   if (state.emergency) q.set('emergency', '1');
+  if (state.talkgroup) q.set('talkgroup', state.talkgroup);
+  if (state.source) q.set('source', state.source);
+  if (state.encrypted) q.set('encrypted', '1');
+  if (state.callEmergency) q.set('call_emergency', '1');
   loadFrequenciesView();
   try {
     const d = await api('/api/audio_files?' + q);
@@ -611,7 +620,9 @@ async function loadRecordings() {
 }
 
 function renderRecordings(d) {
-  const filters = [state.freq, state.search && `"${state.search}"`, state.emergency && 'emergency keywords'].filter(Boolean);
+  const filters = [state.freq, state.search && `"${state.search}"`, state.emergency && 'emergency keywords',
+    state.talkgroup && `TG ${state.talkgroup}`, state.source && `radio ${state.source}`,
+    state.encrypted && 'encrypted', state.callEmergency && 'radio emergency'].filter(Boolean);
   $('rec-count').textContent = `${d.total} recording${d.total === 1 ? '' : 's'}` + (filters.length ? ` matching ${filters.join(', ')}` : '');
   const list = $('rec-list');
   list.replaceChildren();
@@ -640,12 +651,39 @@ function recordingRow(f) {
       el('strong', { class: 'mono', text: f.frequency || f.filename }),
       el('span', { class: 'tag', text: (f.modulation || '').toUpperCase() }),
       f.emergency ? el('span', { class: 'tag bad', text: 'Emergency' }) : null,
+      ...callTags(f.call),
       el('span', { class: 'rec-now' }),
       el('span', { class: 'rec-when muted', text: shortTime(f.start) })),
     el('p', { class: `rec-text ${f.transcript ? '' : 'muted'}`, text })),
   el('div', { class: 'rec-side muted' }, el('span', { class: 'mono', text: dur ? formatTime(dur) : '' }),
     el('span', { text: f.size_kb >= 1024 ? (f.size_kb / 1024).toFixed(1) + ' MB' : Math.round(f.size_kb || 0) + ' KB' })));
   return row;
+}
+
+// Talkgroup, radio ID, slot and flags of a per-call recording; the talkgroup and radio ID filter the list.
+function callTags(c) {
+  if (!c) return [];
+  const pick = (key, value) => (e) => {
+    e.stopPropagation();
+    state[key] = String(value);
+    $(key === 'talkgroup' ? 'flt-talkgroup' : 'flt-source').value = state[key];
+    state.page = 1;
+    loadRecordings();
+  };
+  const tg = c.talkgroup_name ? `TG ${c.talkgroup} ${c.talkgroup_name}` : `TG ${c.talkgroup}`;
+  return [
+    c.talkgroup != null ? el('button', { type: 'button', class: 'tag', text: tg, title: 'Show this talkgroup only', onclick: pick('talkgroup', c.talkgroup) }) : null,
+    c.source != null ? el('button', { type: 'button', class: 'tag', text: `ID ${c.source}`, title: c.talker_alias || 'Show this radio only', onclick: pick('source', c.source) }) : null,
+    c.slot ? el('span', { class: 'tag', text: `TS${c.slot}` }) : null,
+    c.call_type === 'private' ? el('span', { class: 'tag', text: 'Private' }) : null,
+    c.encrypted ? el('span', { class: 'tag warn', text: 'Encrypted', title: c.algorithm ? `Algorithm ${c.algorithm}, key ${c.key_id}` : '' }) : null,
+    c.emergency ? el('span', { class: 'tag bad', text: 'Radio emergency' }) : null,
+    c.parts ? el('span', { class: 'tag', text: `Part ${c.part}/${c.parts}` }) : null,
+  ];
+}
+
+function callFilterActive() {
+  return !!(state.talkgroup || state.source || state.encrypted || state.callEmergency);
 }
 
 function svg(id) {
@@ -717,6 +755,15 @@ $('search-input').addEventListener('input', (e) => {
   }, 300);
 });
 $('flt-emergency').addEventListener('change', (e) => { state.emergency = e.target.checked; state.page = 1; loadRecordings(); });
+$('flt-encrypted').addEventListener('change', (e) => { state.encrypted = e.target.checked; state.page = 1; loadRecordings(); });
+$('flt-call-emergency').addEventListener('change', (e) => { state.callEmergency = e.target.checked; state.page = 1; loadRecordings(); });
+for (const [id, key] of [['flt-talkgroup', 'talkgroup'], ['flt-source', 'source']]) {
+  let timer = null;
+  $(id).addEventListener('input', (e) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { state[key] = e.target.value.trim(); state.page = 1; loadRecordings(); }, 300);
+  });
+}
 
 // ── Alerts ──────────────────────────────────────────────────────────────
 function renderAlerts() {

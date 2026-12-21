@@ -30,7 +30,8 @@ A single page with no build step and no external assets (works offline on the lo
 
 - **Monitor**: one card per channel with its capture state, stream health and last recording, plus a live activity
   feed of new recordings, transcripts and emergency alerts. Updates arrive over server-sent events (`/api/events`).
-- **Recordings**: frequency chips, full-text search (`/` focuses it), a filter for recordings
+- **Recordings**: frequency chips, full-text search (`/` focuses it), talkgroup and radio ID filters, encrypted and
+  radio-emergency filters (one file per call; clicking a call's talkgroup or radio ID tag filters on it), a filter for recordings
   whose transcript contains an emergency keyword (disabled where no speech-to-text is available) and paging. Clicking
   a recording plays it; the selected one is highlighted and its button pauses and resumes it.
 - **Player**: docked at the bottom; waveform and spectrogram drawn from the recording, click to seek, scroll to zoom,

@@ -114,6 +114,10 @@
           <p id="rec-count" class="muted"></p>
         </div>
         <div class="page-actions">
+          <input id="flt-talkgroup" class="input flt-id" type="search" inputmode="numeric" placeholder="Talkgroup" aria-label="Filter by talkgroup" title="Show only calls to this talkgroup (one file per call)" />
+          <input id="flt-source" class="input flt-id" type="search" inputmode="numeric" placeholder="Radio ID" aria-label="Filter by radio ID" title="Show only calls from this radio ID (one file per call)" />
+          <label class="toggle" title="Show only calls the decoder marked encrypted"><input id="flt-encrypted" type="checkbox" /><span>Encrypted</span></label>
+          <label class="toggle" title="Show only calls with the radio's emergency flag"><input id="flt-call-emergency" type="checkbox" /><span>Radio emergency</span></label>
           <label class="toggle" id="flt-emergency-label" title="Show only recordings whose transcript contains one of the emergency keywords (Settings, Alerts)"><input id="flt-emergency" type="checkbox" /><span>Only with emergency keywords</span></label>
         </div>
       </div>
