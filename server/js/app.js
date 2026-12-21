@@ -27,9 +27,33 @@ function el(tag, props = {}, ...children) {
 async function api(path, opts) {
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) showLogin();
   if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { data });
   return data;
 }
+
+// Optional password (ACCESS_PASSWORD on the server): a session cookie is set on sign-in and the
+// page reloads, so every view starts again with access.
+function showLogin() {
+  const dialog = $('login-dialog');
+  if (!dialog.open) { dialog.showModal(); $('login-password').focus(); }
+}
+
+$('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: $('login-password').value }) });
+  if (res.ok) { location.reload(); return; }
+  const data = await res.json().catch(() => ({}));
+  $('login-error').textContent = data.error || `HTTP ${res.status}`;
+  $('login-error').hidden = false;
+  $('login-password').select();
+});
+
+$('logout-btn').addEventListener('click', async () => {
+  await fetch('/api/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  location.reload();
+});
 
 function postJSON(path, body) {
   return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -1636,9 +1660,13 @@ setInterval(() => { if (state.status && !document.hidden) renderStatus(state.sta
 initGainSelect();
 syncOnline();
 route();
-connectEvents();
-loadFrequencies();
-loadAlerts();
-loadLiveText();
-if (state.view !== 'recordings') loadRecordings();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+fetch('/api/auth').then((r) => r.json()).catch(() => ({})).then((auth) => {
+  $('logout-btn').hidden = !(auth.required && auth.authenticated);
+  if (auth.required && !auth.authenticated) { showLogin(); return; }
+  connectEvents();
+  loadFrequencies();
+  loadAlerts();
+  loadLiveText();
+  if (state.view !== 'recordings') loadRecordings();
+});

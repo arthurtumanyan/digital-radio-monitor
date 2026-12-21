@@ -36,6 +36,7 @@
     <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z" fill="currentColor"/></symbol>
     <symbol id="i-next" viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z" fill="currentColor"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   </svg>
 
@@ -58,6 +59,7 @@
         <svg><use href="#i-bell"/></svg><span id="alert-count" class="badge" hidden>0</span>
       </button>
       <button id="theme-btn" class="icon-btn" type="button" aria-label="Switch light or dark theme"><svg><use href="#i-theme"/></svg></button>
+      <button id="logout-btn" class="icon-btn" type="button" aria-label="Sign out" hidden><svg><use href="#i-logout"/></svg></button>
     </div>
   </header>
 
@@ -409,6 +411,16 @@
         <button value="cancel" class="btn">Cancel</button>
         <button value="select" class="btn primary">Use this folder</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="login-dialog" class="dialog">
+    <form id="login-form">
+      <h2>Sign in</h2>
+      <p class="muted small">This monitor is protected by a password.</p>
+      <label class="field"><span>Password</span><input id="login-password" type="password" autocomplete="current-password" required></label>
+      <p id="login-error" class="form-error" hidden></p>
+      <div class="dialog-actions"><button class="btn primary" type="submit">Sign in</button></div>
     </form>
   </dialog>
 

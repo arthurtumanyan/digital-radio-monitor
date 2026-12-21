@@ -329,6 +329,7 @@ Audio files are served with full HTTP Range header support (RFC 7233 / `206 Part
 - **`/api/fs` path traversal protection**: The directory browser endpoint only allows browsing paths inside `ROOT_DIR`. Requests for paths outside this root return HTTP 403.
 - **`/api/env` allowlist**: Only the following project-relevant environment variables are returned to the browser: `FREQ`, `GAIN`, `PPM`, `BANDWIDTH`, `SQUELCH_RMS`, `INDEX`, `DECODER_MODE`, `STT_MODE`, `STT_LANGUAGE`, `STT_ENGINE`, `PORT`, `PAGE_SIZE`, `EMERGENCY_KEYWORDS`, `TERM`, `TZ`. Connection strings, tokens, and system variables are never exposed.
 - **MongoDB**: Port 27017 is **not** exposed to the host. The `dsd-server` container reaches MongoDB via the `mongo` service name on the internal Docker network.
+- **Login**: with `ACCESS_PASSWORD` or `API_TOKENS` set, every `/api/*` route except `/api/auth` and `/api/login`, `/metrics` and audio files need a session cookie (`drm_session`, HttpOnly, SameSite=Strict, 30 days) or a bearer token. Five failed sign-ins from one address in five minutes return HTTP 429 until the five minutes pass. Sessions live in memory, so a restart signs everyone out.
 - **No `GIT_SSL_NO_VERIFY`**: TLS certificate verification is not disabled in the runtime image.
 
 ## Environment Variables Reference
@@ -344,6 +345,8 @@ If running via Docker, provide these in your `docker run --env` arguments:
 * `HF_TOKEN`: Hugging Face read token, used only by `scripts/fetch-stt-model.sh`.
 * `DECODER_MODE`: Boot fallback for the digital voice decoder mode if `settings.json` is missing.
 * `FREQ`, `GAIN`, `INDEX`, `PPM`: Boot fallback defaults for the RTL-SDR if `settings.json` is missing.
+* `ACCESS_PASSWORD`: Password the web UI asks for; unset means no login. See the README section "Password and API tokens".
+* `API_TOKENS`: Comma-separated bearer tokens for scripts and Prometheus (`Authorization: Bearer <token>`).
 * `CALL_SCRIPT`: Program run after each finished call (call mode) with the recording and its `.call.json`.
 * `TZ`: Container timezone (default `UTC`). It also names the dated archive folders; with Docker Compose set it in a `.env` file next to the compose file.
 

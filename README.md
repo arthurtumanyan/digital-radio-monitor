@@ -99,7 +99,18 @@ The server answers only requests addressed to an IP address, `localhost` or a na
 (comma-separated, e.g. `ALLOWED_HOSTS=pi.lan,radio.example` in a `.env` file next to the compose file); other names get
 HTTP 421. This stops DNS rebinding: a web page pointing its own name at this server's address could otherwise read and
 change everything here through a visitor's browser. POST requests must also be JSON, and requests from another site's
-page (foreign `Origin`) are refused. There is no login: anyone who can reach the server directly can use it.
+page (foreign `Origin`) are refused.
+
+## Password and API tokens
+
+Without `ACCESS_PASSWORD` there is no login: anyone who can reach the server can use it. Set it (in the `.env` file
+next to the compose file) to make the web UI ask for that password; a session cookie then keeps the browser signed in
+for 30 days. Five wrong passwords from one address lock that address out for five minutes. `API_TOKENS` is a
+comma-separated list of tokens for scripts and Prometheus (`Authorization: Bearer <token>`); set alone, it
+leaves no way to sign in from a browser. With either set, `/api/*`,
+`/metrics` and the audio files need a session or a token; the page itself, its scripts and `/health` stay open.
+Serve it over HTTPS (a reverse proxy) when it is reachable from outside your network, since the password and cookie
+otherwise travel in clear text.
 
 ## Pipe buffers (fs.pipe-user-pages-soft)
 
@@ -151,7 +162,7 @@ CC BY-NC 4.0. See [Speech-to-Text](DOCUMENTATION.md#speech-to-text) for details.
 ```bash
 python3 -m pip install soundfile
 python3 -m unittest discover -s tests
-(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts test_uploads test_trunking test_retention test_stats)
+(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts test_uploads test_trunking test_retention test_stats test_access)
 ```
 
 `tests/replay_test.py` runs the whole multi-channel pipeline on a captured IQ file inside the image (see its header).

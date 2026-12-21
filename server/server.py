@@ -43,6 +43,7 @@ import mqtt
 import trunking
 import retention
 import stats
+import access
 from events import EventBus
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -770,6 +771,7 @@ def _log_integration(msg: str):
         process_runner.log_queue.append(f"[upload] {msg}")
 
 
+gate = access.Access()
 uploader = uploads.Uploader(lambda: get_setting("uploads", []) or [], _log_integration)
 mqtt_pub = mqtt.Publisher(lambda: get_setting("mqtt"), _log_integration)
 
@@ -1046,13 +1048,53 @@ class Server(http.server.SimpleHTTPRequestHandler):
         self._json(200, {"frequencies": sorted(found, key=num), "configured": configured})
 
     # ── Routing ───────────────────────────────────────────────────────────────
+    def _login_required(self, path) -> bool:
+        """Answer 401 (and return True) when login is on and this request has no valid session or token."""
+        if not access.needs_login(path) or gate.allowed(self.headers.get("Cookie"), self.headers.get("Authorization")):
+            return False
+        self._json(401, {"error": "login required"})
+        return True
+
+    def _api_login(self):
+        body = self._read_json_object()
+        if body is None:
+            return
+        if not gate.enabled:
+            self._json(200, {"ok": True, "required": False}); return
+        token, wait = gate.login(body.get("password", ""), self.client_address[0])
+        if wait:
+            self._json(429, {"error": f"Too many wrong passwords; try again in {wait} s"}); return
+        if not token:
+            log.warning(f"Failed login from {self.client_address[0]}")
+            self._json(401, {"error": "Wrong password"}); return
+        data = json.dumps({"ok": True}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Set-Cookie", f"{access.COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                                       f"Max-Age={access.SESSION_DAYS * 86400}")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _api_logout(self):
+        gate.logout(self.headers.get("Cookie"))
+        self.send_response(200)
+        self.send_header("Set-Cookie", f"{access.COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         try:
             parsed = urllib.parse.urlparse(self.path)
             p      = parsed.path
             qs     = urllib.parse.parse_qs(parsed.query)
+            if self._login_required(p):
+                return
             
-            if p == "/health":
+            if p == "/api/auth":
+                self._json(200, {"required": gate.enabled,
+                                 "authenticated": gate.allowed(self.headers.get("Cookie"), self.headers.get("Authorization"))})
+            elif p == "/health":
                 self._text(200, "OK")
             elif p == "/api/transcribe/status":
                 self._api_transcribe_status(qs)
@@ -1165,7 +1207,13 @@ class Server(http.server.SimpleHTTPRequestHandler):
             if self._reject_cross_site(need_json=True):
                 return
             p = urllib.parse.urlparse(self.path).path
-            if p == "/api/transcribe":
+            if self._login_required(p):
+                return
+            if p == "/api/login":
+                self._api_login()
+            elif p == "/api/logout":
+                self._api_logout()
+            elif p == "/api/transcribe":
                 self._api_transcribe()
             elif p == "/api/settings":
                 self._api_settings_post()
@@ -1188,6 +1236,8 @@ class Server(http.server.SimpleHTTPRequestHandler):
             if self._reject_cross_site(need_json=False):
                 return
             parsed = urllib.parse.urlparse(self.path)
+            if self._login_required(parsed.path):
+                return
             if parsed.path == "/api/live/taps":
                 self._api_live_taps_delete(urllib.parse.parse_qs(parsed.query))
             else:
