@@ -370,3 +370,9 @@ body.player-open .toasts { bottom: calc(var(--player-h) + 16px); }
   padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
 .rule-row.off { opacity: .6; }
 .rule-row .rule-flags { display: flex; gap: 12px; flex-wrap: wrap; grid-column: 1 / -1; align-items: center; }
+
+/* Trunked systems */
+.trunk-list { display: flex; flex-direction: column; gap: 8px; }
+.trunk-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.trunk-row .grow { flex: 1; min-width: 180px; }
+.rule-row textarea.input { min-height: 70px; font-family: var(--mono, monospace); }

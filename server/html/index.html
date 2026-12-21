@@ -78,6 +78,10 @@
         </div>
       </div>
       <div id="channel-grid" class="channel-grid"></div>
+      <div id="trunk-card" class="card" hidden>
+        <div class="card-head"><h2>Trunked systems and scan lists</h2><span class="muted small">Each on its own RTL-SDR</span></div>
+        <div id="trunk-list" class="trunk-list"></div>
+      </div>
       <div id="band-card" class="card band-card" hidden>
         <div class="card-head">
           <div><h2>Band</h2><span id="band-info" class="muted small mono"></span></div>
@@ -294,6 +298,14 @@
           <p class="muted small">A rule fires when a call meets all of its conditions: talkgroups, radio IDs and talkgroup tags or categories (comma separated, any of them), the radio's emergency flag, encryption, and words in the transcript (any of them; such a rule fires once the call is transcribed). Talkgroup, radio and flag conditions need one file per call.</p>
           <div id="rule-rows" class="rule-rows"></div>
           <button id="add-rule-btn" type="button" class="btn">Add rule</button>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Trunked systems and scan lists</h2></div>
+          <p class="muted small">Each system runs on an RTL-SDR of its own (index 0, 1, ... or its numeric serial). In trunk mode dsd-fme follows the control channel and retunes the dongle to each call; in scan mode it steps through the channel map and stops on activity. Calls are always recorded one file per call and carry the system's name. Channel map: one "channel,frequency" per line (DMR Tier III: channel numbers from the log, put the control channel first as 999; Capacity Plus, XPT and EDACS: LSN; NXDN: OFN). P25 needs no map. Talkgroups set not to record are locked out; with "record talkgroups that are not in the list" off, only listed talkgroups are followed.</p>
+          <label class="toggle field-toggle"><input id="s-conventional" type="checkbox" /><span>Run the conventional channels above on their RTL-SDR (switch off to leave every dongle to the systems below)</span></label>
+          <div id="trunk-rows" class="rule-rows"></div>
+          <button id="add-trunk-btn" type="button" class="btn">Add system</button>
         </div>
 
         <div class="card">

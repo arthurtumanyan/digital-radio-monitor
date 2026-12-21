@@ -11,6 +11,7 @@ import shutil
 
 import calls
 import talkgroups
+import trunking
 from channelizer import (
     ChannelFeed, SdrSource, PlanError, plan_channels, missing_binaries, AUDIO_RATE, channel_enabled,
 )
@@ -164,6 +165,8 @@ class DSDRunner:
         self._live_calls = {}           # channel label -> per-call folder dsd-fme writes into (call mode)
         self._capture = (None, None)    # (SdrSource, center_hz) while multi-channel capture runs
         self.lists = talkgroups.Lists(os.path.join(root_dir, "talkgroups.json"))
+        self._trunk_status = {}         # system name -> {"name", "protocol", "mode", "frequency", "device", "running"}
+        self._trunk_error = None        # last invalid trunked_systems message, logged once
 
         self.log_queue.append("[system] DSDRunner initialized in memory.")
 
@@ -217,6 +220,8 @@ class DSDRunner:
         self.kill_flag = False
         self.monitor_thread = threading.Thread(target=self._run_loop, daemon=True)
         self.monitor_thread.start()
+        self.trunk_thread = threading.Thread(target=self._trunk_supervisor, daemon=True)
+        self.trunk_thread.start()
 
     def stop(self):
         self.kill_flag = True
@@ -325,6 +330,13 @@ class DSDRunner:
         while self.running and not self.kill_flag:
             try:
                 settings = self.get_settings()
+                if settings.get("conventional_enabled") is False:
+                    # Only trunked systems / scan lists run (each on its own dongle); nothing on device_index.
+                    if self.status.get("mode") != "off":
+                        self.log_queue.append("[system] Conventional channels are switched off.")
+                    self.status = {"mode": "off", "channels": {}}
+                    time.sleep(1)
+                    continue
 
                 # Multi-channel mode: runs until settings change or stop. If it cannot run
                 # (bad config, csdr/rtl_sdr missing) we fall back to the classic single-channel
@@ -460,7 +472,7 @@ class DSDRunner:
 
     # Settings whose change restarts the decoder (single-channel mode).
     RADIO_KEYS = ("frequency", "gain", "ppm", "bandwidth", "device_index", "squelch", "channels", "decoder_mode",
-                  "recording_mode")
+                  "recording_mode", "conventional_enabled")
 
     @classmethod
     def _radio_changed(cls, old, new):
@@ -486,7 +498,7 @@ class DSDRunner:
     def _call_dir(self, label):
         return os.path.join(self.root_dir, "runtime", "calls", re.sub(r"[^\w.]", "_", label))
 
-    def _record_calls(self, label, freq, decoder, decoder_mode, input_spec, keep_going):
+    def _record_calls(self, label, freq, decoder, decoder_mode, input_spec, keep_going, system=None):
         """Run one dsd-fme writing a WAV per call (-P) and an event log (-J) until keep_going() is False, archiving
         each call as it ends. Returns 'crashed' when the decoder died at once, else 'stopped'."""
         dsd_binary = shutil.which("dsd-fme")
@@ -500,7 +512,7 @@ class DSDRunner:
         os.makedirs(call_dir, exist_ok=True)
         events_path = os.path.join(call_dir, "events.log")
         events = calls.EventLog(events_path)
-        self._collect_calls(call_dir, events, freq, decoder, leftovers=True)    # whatever a dead decoder left behind
+        self._collect_calls(call_dir, events, freq, decoder, system, leftovers=True)   # what a dead decoder left
         open(events_path, "w").close()
         cmd = [dsd_binary, *decoder["flags"], "-i", input_spec, "-7", call_dir, "-P", "-J", events_path,
                "-N", "-o", "null"]
@@ -522,7 +534,7 @@ class DSDRunner:
         try:
             while proc.poll() is None and keep_going():
                 time.sleep(1)
-                self._collect_calls(call_dir, events, freq, decoder)
+                self._collect_calls(call_dir, events, freq, decoder, system)
         finally:
             self._live_calls.pop(label, None)
             if proc.poll() is None:
@@ -533,13 +545,13 @@ class DSDRunner:
                     proc.kill()
                     proc.wait()
             self.child_processes = [p for p in self.child_processes if p is not proc]
-            self._collect_calls(call_dir, events, freq, decoder, leftovers=True)
+            self._collect_calls(call_dir, events, freq, decoder, system, leftovers=True)
         if time.time() - started < 3 and proc.returncode not in (0, None) and keep_going():
             self.log_queue.append(f"[error] [{label}] dsd-fme crashed (exit {proc.returncode}). Sleeping 10s.")
             return "crashed"
         return "stopped"
 
-    def _collect_calls(self, call_dir, events, freq, decoder, leftovers=False):
+    def _collect_calls(self, call_dir, events, freq, decoder, system=None, leftovers=False):
         """Archive every call file dsd-fme has finished. With leftovers, also the TEMP_ files of a decoder that is
         no longer running (they hold audio of calls it never closed, so they get no talkgroup or radio ID)."""
         events.poll()
@@ -564,11 +576,11 @@ class DSDRunner:
             else:
                 continue
             try:
-                self._archive_call(path, info, events, freq, decoder, s, archive_dir)
+                self._archive_call(path, info, events, freq, decoder, s, archive_dir, system)
             except OSError as e:
                 self.log_queue.append(f"[error] [{freq}] could not archive call {name}: {e}")
 
-    def _archive_call(self, path, info, events, freq, decoder, s, archive_dir):
+    def _archive_call(self, path, info, events, freq, decoder, s, archive_dir, system=None):
         duration = calls.wav_seconds(path)
         try:
             min_s = float(s.get("min_call_seconds", 1.0) or 0)
@@ -582,6 +594,8 @@ class DSDRunner:
         end = info["time"] or int(time.time())
         start = end - duration
         meta = calls.call_metadata(info, event, freq, decoder["file_token"], start, end)
+        if system:
+            meta["system"] = system
         who = f"TG {meta['talkgroup']} from {meta['source']}" if meta["talkgroup"] is not None else "unknown call"
         if duration < min_s:
             os.remove(path)
@@ -609,11 +623,80 @@ class DSDRunner:
             self.log_queue.append(f"[{freq}] Call {who}, {secs:.1f} s" + (f" (part {i}/{len(parts)})" if len(parts) > 1 else ""))
             self._submit_wav(staged, p_start, p_end, archive_dir, base_prefix, p_meta)
 
+    # ── Trunked systems and scan lists ────────────────────────────────────────
+    def _trunk_config(self):
+        """(enabled systems, what forces a restart). Invalid settings run nothing and are logged once."""
+        s = self.get_settings()
+        try:
+            systems = [x for x in trunking.clean_systems(s.get("trunked_systems") or []) if x["enabled"]]
+        except trunking.TrunkError as e:
+            systems = []
+            if self._trunk_error != str(e):
+                self.log_queue.append(f"[error] Trunked systems not started: {e}")
+            self._trunk_error = str(e)
+        else:
+            self._trunk_error = None
+        key = (json.dumps(systems, sort_keys=True), self.lists.mtime(), s.get("record_unknown_talkgroups", True))
+        return systems, s.get("record_unknown_talkgroups", True), key
+
+    def _trunk_supervisor(self):
+        """Keeps one decoder thread per enabled system; restarts them all when the systems or talkgroups change."""
+        running, key = [], None
+        while not self.kill_flag:
+            systems, record_unknown, new_key = self._trunk_config()
+            if new_key != key:
+                for stop_ev, t in running:
+                    stop_ev.set()
+                for stop_ev, t in running:
+                    t.join(timeout=15)
+                running, key = [], new_key
+                self._trunk_status = {}
+                for sysdef in systems:
+                    stop_ev = threading.Event()
+                    t = threading.Thread(target=self._trunk_loop, args=(sysdef, record_unknown, stop_ev), daemon=True)
+                    t.start()
+                    running.append((stop_ev, t))
+            time.sleep(2)
+        for stop_ev, t in running:
+            stop_ev.set()
+        for stop_ev, t in running:
+            t.join(timeout=15)
+
+    def _trunk_loop(self, sysdef, record_unknown, stop_ev):
+        name = sysdef["name"]
+        work = os.path.join(self.root_dir, "runtime", "trunk", re.sub(r"[^\w.]", "_", name))
+        os.makedirs(work, exist_ok=True)
+        map_path = group_path = None
+        if sysdef["channel_map"]:
+            map_path = os.path.join(work, "channel_map.csv")
+            with open(map_path, "w") as f:
+                f.write(trunking.channel_map_csv(sysdef))
+        tgs = self.lists.items("talkgroups")
+        if tgs:
+            group_path = os.path.join(work, "group.csv")
+            with open(group_path, "w") as f:
+                f.write(trunking.group_csv(tgs))
+        decoder = {"label": f"{trunking.PROTOCOLS[sysdef['protocol']]['label']} {sysdef['mode']}",
+                   "flags": trunking.decoder_args(sysdef, map_path, group_path, not record_unknown),
+                   "file_token": f"{sysdef['protocol']}_{sysdef['mode']}"}
+        self._trunk_status[name] = {k: sysdef[k] for k in ("name", "protocol", "mode", "frequency", "device")}
+        self._trunk_status[name]["running"] = True
+        self.log_queue.append(f"[{name}] Starting {decoder['label']} on RTL-SDR {sysdef['device']}, {sysdef['frequency']}")
+        keep_going = lambda: not stop_ev.is_set() and not self.kill_flag
+        while keep_going():
+            if self._record_calls(f"trunk:{name}", sysdef["frequency"], decoder, sysdef["protocol"],
+                                  trunking.rtl_input(sysdef), keep_going, system=name) == "crashed":
+                self._trunk_status[name]["running"] = False
+                stop_ev.wait(10)
+                self._trunk_status[name]["running"] = True
+        self._trunk_status.pop(name, None)
+
     # ── Multi-channel mode ────────────────────────────────────────────────────
     def get_status(self):
         """Live capture state for the web UI: mode + per-channel health (enabled channels only)."""
         st = self.status
-        out = {"mode": st.get("mode", "starting"), "center_hz": st.get("center_hz"), "channels": {}}
+        out = {"mode": st.get("mode", "starting"), "center_hz": st.get("center_hz"), "channels": {},
+               "trunked": [dict(v) for v in self._trunk_status.values()]}
         up = max(1.0, time.time() - st.get("since", time.time()))
         for freq, f in (st.get("channels") or {}).items():
             out["channels"][freq] = {
@@ -650,7 +733,8 @@ class DSDRunner:
         """What forces a capture restart. squelch_db is excluded: it is applied live (see _apply_squelch)."""
         chans = [{k: v for k, v in c.items() if k != "squelch_db"} if isinstance(c, dict) else c
                  for c in (s.get("channels") or [])]
-        return (chans, s.get("gain"), s.get("ppm"), s.get("device_index"), DSDRunner.call_mode(s))
+        return (chans, s.get("gain"), s.get("ppm"), s.get("device_index"), DSDRunner.call_mode(s),
+                s.get("conventional_enabled"))
 
     def _apply_squelch(self, feeds, channels):
         """Push new squelch thresholds to the running channel feeds without restarting anything."""

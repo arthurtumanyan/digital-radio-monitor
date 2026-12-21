@@ -282,6 +282,22 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.post({"mqtt": {"enabled": True, "host": ""}})[0], 400)
         self.assertEqual(self.getj("/api/uploads"), {"recent": [], "queued": 0})
 
+    def test_trunked_systems_settings(self):
+        self.addCleanup(self.post, {"trunked_systems": [], "conventional_enabled": True})
+        t3 = {"name": "T3", "protocol": "dmr", "device": "1", "frequency": "456.31875M"}
+        code, r = self.post({"trunked_systems": [t3]})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.saved()["trunked_systems"][0]["frequency"], "456.31875M")
+        code, r = self.post({"trunked_systems": [dict(t3, device="0")]})              # the conventional dongle
+        self.assertEqual(code, 400)
+        self.assertIn("conventional channels", r["error"])
+        self.assertEqual(self.post({"device_index": 1})[0], 400)                       # moving conventional onto it
+        code, _ = self.post({"conventional_enabled": False, "trunked_systems": [dict(t3, device="0")]})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.post({"conventional_enabled": True})[0], 400)            # would collide again
+        st = self.getj("/api/status")
+        self.assertEqual((st["conventional"], type(st["trunked"])), (False, list))
+
     def test_logs_api(self):
         self.assertIn("system", self.getj("/api/log_sources")["sources"])
         self.assertIsInstance(self.getj("/api/logs"), list)

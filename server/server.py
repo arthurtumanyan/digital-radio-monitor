@@ -39,6 +39,7 @@ import talkgroups
 import alerts
 import uploads
 import mqtt
+import trunking
 from events import EventBus
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -164,6 +165,10 @@ _DEFAULT_SETTINGS = {
     # Alert rules by talkgroup, radio ID, tag, radio emergency, encryption and transcript words (see alerts.py).
     "alert_rules": [],
     # Call uploads (Rdio Scanner, OpenMHz, Broadcastify Calls) and MQTT; see uploads.py and mqtt.py.
+    # Trunked systems and scan lists, each on an RTL-SDR of its own (see trunking.py); the conventional channels
+    # (frequency / channels on device_index) can be switched off to leave every dongle to them.
+    "trunked_systems": [],
+    "conventional_enabled": True,
     "uploads": [],
     "mqtt": {"enabled": False, "host": "", "port": 1883, "topic": "digital-radio-monitor", "username": "", "password": ""},
 }
@@ -217,6 +222,7 @@ _ALLOWED_SETTINGS_KEYS = {
     "emergency_keywords", "alert_webhook_url", "archive_dir", "file_size_limit_mb", "file_max_age_minutes",
     "channels", "min_recording_kb", "recording_mode", "min_call_seconds", "max_call_seconds", "keep_encrypted_calls",
     "record_unknown_talkgroups", "alert_rules", "uploads", "mqtt",
+    "trunked_systems", "conventional_enabled",
 }
 RECORDING_MODES = ("slices", "calls")
 
@@ -248,6 +254,11 @@ def clean_uploads(value) -> list:
     return [uploads.clean_target(t, previous) for t in value]
 
 
+def conventional_device(s: dict):
+    """The dongle the conventional channels use, or None when they are switched off."""
+    return s.get("device_index", 0) if s.get("conventional_enabled", True) is not False else None
+
+
 def public_settings() -> dict:
     """Settings as the API shows them: API keys and the MQTT password are masked."""
     with _settings_lock:
@@ -267,7 +278,8 @@ def update_settings(partial: dict):
         int_fields = {"page_size", "ppm", "bandwidth", "squelch", "device_index"}
         float_fields = {"gain", "file_size_limit_mb", "file_max_age_minutes", "min_recording_kb",
                         "min_call_seconds", "max_call_seconds"}
-        bool_fields = {"auto_transcribe", "live_transcribe", "keep_encrypted_calls", "record_unknown_talkgroups"}
+        bool_fields = {"auto_transcribe", "live_transcribe", "keep_encrypted_calls", "record_unknown_talkgroups",
+                       "conventional_enabled"}
         for k, v in partial.items():
             if k not in _ALLOWED_SETTINGS_KEYS:
                 log.warning(f"Ignoring unknown settings key: {k!r}")
@@ -295,6 +307,11 @@ def update_settings(partial: dict):
                         log.warning(f"Rejected invalid channels setting: {e}")
             elif k == "emergency_keywords" and isinstance(v, list):
                 _settings[k] = [str(kw).strip() for kw in v if str(kw).strip()]
+            elif k == "trunked_systems":
+                try:
+                    _settings[k] = trunking.clean_systems(v, conventional_device({**_settings, **partial}))
+                except trunking.TrunkError as e:
+                    log.warning(f"Rejected trunked systems: {e}")
             elif k == "uploads":
                 try:
                     _settings[k] = clean_uploads(v)
@@ -663,13 +680,14 @@ def status_snapshot() -> dict:
             item.update(st)
             item["state"] = "running" if st["running"] else "stopped"
         chans.append(item)
-    mode = live["mode"] if chans else "single"
+    mode = live["mode"] if chans or live["mode"] == "off" else "single"
     return {"mode": mode, "center_hz": live.get("center_hz"), "channels": chans,
             "frequency": get_setting("frequency"), "decoder_mode": get_setting("decoder_mode"),
             "live": process_runner.live_labels() if process_runner else [],
             "span_hz": SAMPLE_RATE if live.get("center_hz") else None,
             "taps": live_hub.tap_list() if live_hub else [],
-            "live_stt": live_stt_enabled(), "ai_available": AI_AVAILABLE}
+            "live_stt": live_stt_enabled(), "ai_available": AI_AVAILABLE,
+            "trunked": live.get("trunked", []), "conventional": get_setting("conventional_enabled", True) is not False}
 
 
 def _status_broadcaster():
@@ -1424,6 +1442,9 @@ class Server(http.server.SimpleHTTPRequestHandler):
                     clean_uploads(body["uploads"])
                 if "mqtt" in body:
                     mqtt.clean_config(body["mqtt"], _settings.get("mqtt"), uploads.MASK)
+                if "trunked_systems" in body or "device_index" in body or "conventional_enabled" in body:
+                    merged = {**_settings, **body}
+                    trunking.clean_systems(merged.get("trunked_systems") or [], conventional_device(merged))
         except ValueError as e:
             self._json(400, {"ok": False, "error": str(e)}); return
         update_settings(body)

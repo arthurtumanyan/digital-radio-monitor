@@ -89,6 +89,8 @@ Initial boot states are derived from Environment Variables, which are then saved
 - **`record_unknown_talkgroups`**: Call mode only. `false` records only talkgroups in the talkgroup list
   (default `true`). See [Talkgroups and radio IDs](#talkgroups-and-radio-ids).
 - **`alert_rules`**: List of alert rules, see [Alert rules](#alert-rules).
+- **`trunked_systems`**, **`conventional_enabled`**: Trunked systems and scan lists on their own RTL-SDRs, and whether
+  the conventional channels run; see [Trunked systems and scan lists](#trunked-systems-and-scan-lists).
 - **`uploads`**, **`mqtt`**: Where finished calls go, see [Uploads, MQTT and the call script](#uploads-mqtt-and-the-call-script).
 - **`stt_language`**: Language code of the recorded speech (default `hy`, Armenian).
 - **`stt_engine`**: `auto` (default), `ohanasr` or `whisper`. See *Speech-to-Text* below.
@@ -169,6 +171,35 @@ rule with no condition is refused (HTTP 400). Each alert goes to the alert list 
 `{"event": "rule", "rule", "file", "text", "keywords", "timestamp", "tone", "call"}` (`text` is the transcript for
 rules with words, a one-line call summary otherwise). In the browser, alert sounds and desktop notifications are
 switched on per browser in the Alerts panel; the rule's tone is played.
+
+### Trunked systems and scan lists
+Each entry of `trunked_systems` runs its own dsd-fme on its own RTL-SDR, reading the dongle directly so that dsd-fme
+can retune it:
+
+```json
+{"name": "Yerevan T3", "enabled": true, "mode": "trunk", "protocol": "dmr", "device": "1",
+ "frequency": "456.31875M", "gain": 0, "ppm": 0, "bandwidth": 12, "squelch": 0, "hangtime": 1,
+ "private_calls": true, "data_calls": false,
+ "channel_map": [{"channel": 999, "frequency": "456.31875M"}, {"channel": 36, "frequency": "455.75625M"}]}
+```
+
+- `mode` `trunk` (`-T`): dsd-fme decodes the control channel at `frequency` and follows each voice grant. `scan`
+  (`-Y`): it steps through the channel map's frequencies and stops on a frame sync, for conventional channels that
+  do not fit in one capture.
+- `protocol`: `dmr` (Tier III, Capacity Plus, Connect Plus, Hytera XPT; `-fs`), `p25` (Phase 1 and 2, `-ft`, no map
+  needed), `nxdn48` (`-fi`), `nxdn96` (`-fn`), `edacs` (`-fh`), `edacs_ea` (`-fH`). NXDN and EDACS need a channel map;
+  for DMR it is recommended (Tier III: logical channel numbers from the log, control channel first as `999`;
+  Capacity Plus and XPT: LSN).
+- `device`: RTL-SDR index or its numeric serial. No two enabled systems may share one, nor share the conventional
+  channels' `device_index` while `conventional_enabled` is on (HTTP 400). Set `conventional_enabled` to `false` to give
+  every dongle to systems.
+- The talkgroup list is passed as `-G` (`B` for talkgroups not recorded, which dsd-fme also does not follow); with
+  `record_unknown_talkgroups` off, `-W` makes it an allow list. Changing a system or the talkgroup list restarts the
+  systems.
+- Calls are always one file per call (the `recording_mode` setting is for the conventional channels); their
+  metadata carries `system`, and `frequency` is the system's `frequency`. `/api/status` lists running systems in
+  `trunked`; live listening uses the label `trunk:<name>`.
+- Every switch was checked against the pinned dsd-fme build, but following a real system has to be tried on air.
 
 ### Uploads, MQTT and the call script
 Each finished call (call mode; time slices are never sent) goes to every enabled entry of `uploads` whose

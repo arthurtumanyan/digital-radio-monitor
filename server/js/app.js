@@ -391,12 +391,27 @@ function syncLiveTextHint(st) {
 const cards = new Map();
 
 function channelList(st) {
+  if (st.mode === 'off') return [];
   if (st.channels && st.channels.length) return st.channels;
   return [{ frequency: st.frequency, decoder_mode: st.decoder_mode || 'auto', enabled: true, state: 'single' }];
 }
 
+function renderTrunked(st) {
+  const list = st.trunked || [];
+  $('trunk-card').hidden = !list.length;
+  $('trunk-list').replaceChildren(...list.map((t) => {
+    const label = `trunk:${t.name}`;
+    return el('div', { class: 'trunk-row' },
+      el('strong', { class: 'grow', text: t.name }),
+      el('span', { class: 'tag', text: `${t.protocol.toUpperCase()} ${t.mode}` }),
+      el('span', { class: 'mono muted', text: `${t.frequency} · RTL-SDR ${t.device}` }),
+      el('span', { class: `tag ${t.running ? '' : 'bad'}`, text: t.running ? 'running' : 'restarting' }),
+      liveNow(label) ? el('button', { type: 'button', class: 'btn', text: 'Listen live', onclick: () => listenVoice(label) }) : null);
+  }));
+}
+
 function renderStatus(st) {
-  syncScannerChannels(channelList(st));
+  syncScannerChannels([...channelList(st), ...(st.trunked || [])]);
   state.status = st;
   const chans = channelList(st);
   const running = chans.filter((c) => c.state === 'running').length;
@@ -404,8 +419,10 @@ function renderStatus(st) {
     ? `${running} of ${chans.length} channels recording, centre ${(st.center_hz / 1e6).toFixed(4)} MHz`
     : st.mode === 'idle' ? 'All channels are disabled: nothing is being recorded.'
     : st.mode === 'single' ? `Single-channel mode on ${st.frequency}`
+    : st.mode === 'off' ? 'Conventional channels are switched off.'
     : `Capture is ${st.mode}`;
-  $('mon-summary').textContent = summary;
+  const trunked = (st.trunked || []).length;
+  $('mon-summary').textContent = summary + (trunked ? ` ${trunked} trunked system${trunked === 1 ? '' : 's'} or scan list${trunked === 1 ? '' : 's'}.` : '');
 
   const grid = $('channel-grid');
   const seen = new Set();
@@ -423,6 +440,7 @@ function renderStatus(st) {
     if (!seen.has(freq)) { card.root.remove(); cards.delete(freq); }
   }
   $('band-card').hidden = !(st.mode === 'multi' && st.center_hz);
+  renderTrunked(st);
   syncLiveTextHint(st);
   syncEmergencyFilter(st);
   syncBand();
@@ -1254,6 +1272,55 @@ async function loadUploadLog() {
   } catch { /* keep */ }
 }
 
+// Trunked systems and scan lists (Settings).
+const TRUNK_PROTOCOLS = [['dmr', 'DMR Tier III / Cap+ / Con+ / XPT'], ['p25', 'P25 Phase 1 and 2'], ['nxdn48', 'NXDN48'],
+  ['nxdn96', 'NXDN96'], ['edacs', 'EDACS / ProVoice'], ['edacs_ea', 'EDACS extended addressing']];
+
+function addTrunkRow(t = {}) {
+  const field = (cls, label, value, props = {}) => el('label', { class: 'field' }, el('span', { text: label }),
+    el('input', { class: `input ${cls}`, value: value ?? '', ...props }));
+  const select = (cls, label, options) => el('label', { class: 'field' }, el('span', { text: label }),
+    el('select', { class: `input ${cls}` }, options.map(([v, text]) => el('option', { value: v, text }))));
+  const toggle = (cls, text, checked) => el('label', { class: 'toggle' }, el('input', { type: 'checkbox', class: cls, checked }), el('span', { text }));
+  const row = el('div', { class: 'rule-row' },
+    field('t-name', 'Name', t.name, { placeholder: 'Yerevan T3' }),
+    select('t-mode', 'Mode', [['trunk', 'Trunk (follow the control channel)'], ['scan', 'Scan the channel map']]),
+    select('t-proto', 'Protocol', TRUNK_PROTOCOLS),
+    field('t-device', 'RTL-SDR (index or serial)', t.device ?? '1'),
+    field('t-freq', 'Control channel / first frequency', t.frequency, { placeholder: '456.31875M' }),
+    field('t-gain', 'Gain dB (0 = auto)', t.gain ?? 0, { type: 'number', step: '0.1', min: '0' }),
+    field('t-ppm', 'PPM', t.ppm ?? 0, { type: 'number', step: '1' }),
+    select('t-bw', 'Bandwidth', [4, 6, 8, 12, 16, 24].map((b) => [String(b), `${b} kHz`])),
+    field('t-hang', 'Hang time (s)', t.hangtime ?? 1, { type: 'number', step: '0.5', min: '0' }),
+    el('label', { class: 'field' }, el('span', { text: 'Channel map (channel,frequency per line)' }),
+      el('textarea', { class: 'input t-map', rows: '3', placeholder: '999,456.31875M\n36,455.75625M' })),
+    el('div', { class: 'rule-flags' },
+      toggle('t-on', 'On', t.enabled !== false), toggle('t-private', 'Follow private calls', t.private_calls !== false),
+      toggle('t-data', 'Follow data calls', !!t.data_calls),
+      el('button', { type: 'button', class: 'btn', text: 'Remove', onclick: () => row.remove() })));
+  row.querySelector('.t-mode').value = t.mode || 'trunk';
+  row.querySelector('.t-proto').value = t.protocol || 'dmr';
+  row.querySelector('.t-bw').value = String(t.bandwidth || 12);
+  row.querySelector('.t-map').value = (t.channel_map || []).map((c) => `${c.channel},${c.frequency}`).join('\n');
+  row.addEventListener('change', () => row.classList.toggle('off', !row.querySelector('.t-on').checked));
+  row.classList.toggle('off', t.enabled === false);
+  $('trunk-rows').append(row);
+  return row;
+}
+
+function readTrunked() {
+  const val = (row, cls) => row.querySelector(cls).value.trim();
+  return [...$('trunk-rows').children].map((row) => ({
+    name: val(row, '.t-name'), mode: val(row, '.t-mode'), protocol: val(row, '.t-proto'), device: val(row, '.t-device'),
+    frequency: val(row, '.t-freq'), gain: parseFloat(val(row, '.t-gain')) || 0, ppm: parseInt(val(row, '.t-ppm'), 10) || 0,
+    bandwidth: parseInt(val(row, '.t-bw'), 10), hangtime: parseFloat(val(row, '.t-hang')) || 0,
+    enabled: row.querySelector('.t-on').checked, private_calls: row.querySelector('.t-private').checked,
+    data_calls: row.querySelector('.t-data').checked,
+    channel_map: val(row, '.t-map').split('\n').map((l) => l.split(',').map((x) => x.trim())).filter((p) => p[0])
+      .map(([channel, frequency]) => ({ channel, frequency })),
+  }));
+}
+
 function readChannels() {
   const out = [], errs = [], seen = new Set(), hzs = [];
   for (const row of document.querySelectorAll('.ch-row')) {
@@ -1358,6 +1425,9 @@ async function loadSettings() {
     $('stt-note').textContent = s.ai_available === false ? 'Speech to text is not available on ARM builds.' : '';
     $('s-keywords').value = (s.emergency_keywords || []).join('\n');
     $('s-webhook').value = s.alert_webhook_url || '';
+    $('trunk-rows').replaceChildren();
+    (s.trunked_systems || []).forEach((t) => addTrunkRow(t));
+    $('s-conventional').checked = s.conventional_enabled !== false;
     $('upload-rows').replaceChildren();
     (s.uploads || []).forEach((t) => addUploadRow(t));
     fillMqtt(s.mqtt);
@@ -1430,6 +1500,8 @@ async function saveSettings(e) {
     emergency_keywords: $('s-keywords').value.split('\n').map((s) => s.trim()).filter(Boolean),
     alert_webhook_url: $('s-webhook').value.trim(),
     alert_rules: readRules(),
+    trunked_systems: readTrunked(),
+    conventional_enabled: $('s-conventional').checked,
     uploads: readUploads(),
     mqtt: readMqtt(),
     channels: ch.channels,
@@ -1446,6 +1518,7 @@ async function saveSettings(e) {
 
 $('settings-form').addEventListener('submit', saveSettings);
 $('s-recording-mode').addEventListener('change', recordingModeFields);
+$('add-trunk-btn').addEventListener('click', () => addTrunkRow().querySelector('.t-name').focus());
 $('add-upload-btn').addEventListener('click', () => addUploadRow().querySelector('.u-system').focus());
 $('add-rule-btn').addEventListener('click', () => addRuleRow().querySelector('.r-name').focus());
 $('reload-settings-btn').addEventListener('click', loadSettings);
