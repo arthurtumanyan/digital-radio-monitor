@@ -278,6 +278,10 @@
               <span class="joined"><input id="s-webhook" class="input" type="url" placeholder="https://" /><button id="webhook-test-btn" type="button" class="btn">Send test</button></span>
               <small id="webhook-result" class="muted" role="status"></small></label>
           </div>
+          <h3 class="sub-head">Alert rules</h3>
+          <p class="muted small">A rule fires when a call meets all of its conditions: talkgroups, radio IDs and talkgroup tags or categories (comma separated, any of them), the radio's emergency flag, encryption, and words in the transcript (any of them; such a rule fires once the call is transcribed). Talkgroup, radio and flag conditions need one file per call.</p>
+          <div id="rule-rows" class="rule-rows"></div>
+          <button id="add-rule-btn" type="button" class="btn">Add rule</button>
         </div>
 
         <div class="save-bar">
@@ -291,6 +295,10 @@
 
   <aside id="alerts-drawer" class="drawer" hidden aria-label="Alerts">
     <div class="drawer-head"><h2>Alerts</h2><button id="alerts-close" class="icon-btn" type="button" aria-label="Close alerts"><svg><use href="#i-close"/></svg></button></div>
+    <div class="sc-actions drawer-prefs">
+      <label class="toggle"><input id="al-sound" type="checkbox" /><span>Alert sounds</span></label>
+      <label class="toggle"><input id="al-notify" type="checkbox" /><span>Desktop notifications</span></label>
+    </div>
     <ol id="alerts-list" class="feed"></ol>
   </aside>
 

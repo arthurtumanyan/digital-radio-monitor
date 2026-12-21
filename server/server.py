@@ -35,6 +35,7 @@ from live_stt import EngineTurns, LiveTranscriber
 import stt
 import events
 import talkgroups
+import alerts
 from events import EventBus
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -157,6 +158,8 @@ _DEFAULT_SETTINGS = {
     "max_call_seconds": 0,        # call mode: longer calls are split into parts (0 = never)
     "keep_encrypted_calls": True,  # call mode: False deletes calls the decoder marks encrypted
     "record_unknown_talkgroups": True,  # call mode: False keeps only talkgroups listed in talkgroups.json
+    # Alert rules by talkgroup, radio ID, tag, radio emergency, encryption and transcript words (see alerts.py).
+    "alert_rules": [],
 }
 
 # ── Settings store (in-memory, mirrored to disk) ───────────────────────────────
@@ -207,7 +210,7 @@ _ALLOWED_SETTINGS_KEYS = {
     "live_transcribe",
     "emergency_keywords", "alert_webhook_url", "archive_dir", "file_size_limit_mb", "file_max_age_minutes",
     "channels", "min_recording_kb", "recording_mode", "min_call_seconds", "max_call_seconds", "keep_encrypted_calls",
-    "record_unknown_talkgroups",
+    "record_unknown_talkgroups", "alert_rules",
 }
 RECORDING_MODES = ("slices", "calls")
 
@@ -266,6 +269,12 @@ def update_settings(partial: dict):
                         log.warning(f"Rejected invalid channels setting: {e}")
             elif k == "emergency_keywords" and isinstance(v, list):
                 _settings[k] = [str(kw).strip() for kw in v if str(kw).strip()]
+            elif k == "alert_rules":
+                if isinstance(v, list):
+                    try:
+                        _settings[k] = [alerts.clean_rule(r) for r in v]
+                    except alerts.RuleError as e:
+                        log.warning(f"Rejected alert rules: {e}")
             elif k == "recording_mode":
                 mode = str(v).strip().lower()
                 if mode in RECORDING_MODES:
@@ -333,18 +342,48 @@ _alerts_lock   = threading.Lock()
 _active_transcriptions = set()
 _active_transcriptions_lock = threading.Lock()
 
-def record_alert(file_url: str, text: str, keywords: list):
+def record_alert(file_url: str, text: str, keywords: list, rule: dict = None, call: dict = None):
+    """Store and broadcast an alert, and send it to the webhook. Without a rule it is an emergency keyword match
+    in a transcript; with one, an alert rule that the call (and its transcript, for rules with words) met."""
     alert = {
         "file":      file_url,
         "text":      text[:500],
         "keywords":  keywords,
         "timestamp": datetime.now().isoformat(),
+        "rule":      rule["name"] if rule else None,
+        "tone":      rule["tone"] if rule else "siren",
+        "call":      call,
     }
     with _alerts_lock:
         _alerts.appendleft(alert)
     bus.publish("alert", alert)
-    log.warning(f"EMERGENCY detected in {file_url}: {keywords}")
-    notify_webhook({"event": "recording", **alert})
+    if rule:
+        log.warning(f"Alert rule '{rule['name']}' matched {file_url}" + (f": {keywords}" if keywords else ""))
+        if rule["webhook"]:
+            notify_webhook({"event": "rule", **alert})
+    else:
+        log.warning(f"EMERGENCY detected in {file_url}: {keywords}")
+        notify_webhook({"event": "recording", **alert})
+
+
+def alert_rules() -> list:
+    """Rules from settings; a rule edited by hand into something invalid is skipped (and logged) instead of
+    breaking every alert."""
+    out = []
+    for raw in get_setting("alert_rules", []) or []:
+        try:
+            out.append(alerts.clean_rule(raw))
+        except alerts.RuleError as e:
+            log.warning(f"Skipping alert rule: {e}")
+    return out
+
+
+def call_summary(call: dict) -> str:
+    """One line for a call alert: talkgroup and radio with their names, flags and length."""
+    tg = f"TG {call.get('talkgroup')}" + (f" {call['talkgroup_alias']}" if call.get("talkgroup_alias") else "")
+    src = str(call.get("source")) + (f" ({call['source_alias']})" if call.get("source_alias") else "")
+    flags = [f for f, on in (("radio emergency", call.get("emergency")), ("encrypted", call.get("encrypted"))) if on]
+    return f"{tg} from {src}" + (f", {', '.join(flags)}" if flags else "") + f", {call.get('duration', 0)} s"
 
 def post_webhook(payload: dict, url: str = None, timeout: float = 5):
     """POST `payload` as JSON to the alert webhook. Returns (ok, http_status or None, error text or None)."""
@@ -559,6 +598,9 @@ def transcribe_file(abs_path: str) -> dict:
             except OSError: pass
             if result["emergency"]:
                 record_alert(url, text, found)
+            call = parse_filename(abs_path)["call"]
+            for rule, words in alerts.rules_for_transcript(alert_rules(), call, text):
+                record_alert(url, text, words, rule=rule, call=call)
             bus.publish("transcript", {"url": url, "text": text, "alerts": found, "emergency": bool(found)})
             log.info(f"Done ({duration}s): {text[:80]}")
             threading.Thread(target=mongo_upsert, args=(parse_filename(abs_path),), daemon=True).start()
@@ -615,6 +657,9 @@ def _on_recording(path):
     info = parse_filename(path)
     bus.publish("recording", info)
     threading.Thread(target=mongo_upsert, args=(info,), daemon=True).start()
+    if info["call"]:
+        for rule in alerts.rules_for_call(alert_rules(), info["call"]):
+            record_alert(info["url"], call_summary(info["call"]), [], rule=rule, call=info["call"])
 
 # ── Live transcription ────────────────────────────────────────────────────────
 _live_texts: deque = deque(maxlen=50)
@@ -1291,6 +1336,14 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 plan_channels(body["channels"], DECODER_MODES)
             except PlanError as e:
                 self._json(400, {"ok": False, "error": f"Invalid channels: {e}"}); return
+        if "alert_rules" in body:
+            try:
+                if not isinstance(body["alert_rules"], list):
+                    raise alerts.RuleError("alert_rules must be a list")
+                for r in body["alert_rules"]:
+                    alerts.clean_rule(r)
+            except alerts.RuleError as e:
+                self._json(400, {"ok": False, "error": f"Invalid alert rules: {e}"}); return
         update_settings(body)
         with _settings_lock:
             snap = dict(_settings)

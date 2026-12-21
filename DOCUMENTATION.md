@@ -53,7 +53,7 @@ streams never block other requests). Events, each with a JSON body:
 | `recording` | a finished recording is in the archive | same fields as an item of `/api/audio_files` |
 | `transcribing` | a transcription starts | `{url}` |
 | `transcript` | a transcription ends | `{url, text, alerts, emergency}` or `{url, error}` |
-| `alert` | emergency keywords were found | `{file, text, keywords, timestamp}` |
+| `alert` | emergency keywords were found, or an alert rule matched | `{file, text, keywords, timestamp, rule, tone, call}` (`rule` is `null` for emergency keywords) |
 | `taps` | every 0.5 s while a listening tap is open | same list as `taps` in `/api/status` |
 | `live_transcript` | an utterance heard on a recording channel was transcribed | `{channel, time, duration, text, keywords, emergency}` (`time` is UTC) |
 
@@ -88,6 +88,7 @@ Initial boot states are derived from Environment Variables, which are then saved
   (default `true`).
 - **`record_unknown_talkgroups`**: Call mode only. `false` records only talkgroups in the talkgroup list
   (default `true`). See [Talkgroups and radio IDs](#talkgroups-and-radio-ids).
+- **`alert_rules`**: List of alert rules, see [Alert rules](#alert-rules).
 - **`stt_language`**: Language code of the recorded speech (default `hy`, Armenian).
 - **`stt_engine`**: `auto` (default), `ohanasr` or `whisper`. See *Speech-to-Text* below.
 - **`stt_mode`**: Whisper model tier — `budget` (small/CPU) or `performance` (large-v3/CUDA). Only used by the Whisper engine.
@@ -153,6 +154,20 @@ to any talkgroup not in the list. Edit them on the Talkgroups page or through th
 Import reads dsd-fme `group.csv` (`DEC,Mode,Name,Tag`; mode `B` = not recorded), trunk-recorder and RadioReference
 talkgroup CSVs (by their header names; priority `-1` = not recorded) and header-less `id,name[,tag]` files such as
 trunk-recorder unit tags. Numeric IDs are stored as numbers, matching the call metadata.
+
+### Alert rules
+Besides the emergency keywords, `alert_rules` raises alerts for chosen calls. A rule is
+`{"name", "talkgroups": [ids], "sources": [ids], "tags": [talkgroup tags or categories], "emergency": bool,
+"encrypted": bool, "keywords": [words], "tone": "beep|double|triple|siren|none", "webhook": bool, "enabled": bool}`;
+it fires when a call meets every condition it sets (any listed talkgroup, any listed radio ID, any listed tag; the
+radio's emergency flag; encryption; any listed word in the transcript). A rule without words fires as soon as the
+call is archived; a rule with words fires when the call is transcribed, so it needs speech-to-text. Talkgroup, radio,
+tag and flag conditions need call metadata (`recording_mode` `calls`); a words-only rule works on every recording. A
+rule with no condition is refused (HTTP 400). Each alert goes to the alert list and the `alert` event with `rule`,
+`tone` and the recording's `call`, and, unless `webhook` is `false`, to the webhook as
+`{"event": "rule", "rule", "file", "text", "keywords", "timestamp", "tone", "call"}` (`text` is the transcript for
+rules with words, a one-line call summary otherwise). In the browser, alert sounds and desktop notifications are
+switched on per browser in the Alerts panel; the rule's tone is played.
 
 ### Settings API Security
 Only explicitly allowed settings keys are accepted by `POST /api/settings`. Unknown keys are rejected with a server-side warning and not persisted. The allowlist is defined in `_ALLOWED_SETTINGS_KEYS` in `server.py`.

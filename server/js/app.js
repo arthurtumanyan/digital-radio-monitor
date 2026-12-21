@@ -178,12 +178,70 @@ function onTranscript(d) {
   else if (d.text) feed('stt', 'Transcript ready', d.text.slice(0, 140), fileFromUrl(d.url));
 }
 
+function alertTitle(a) {
+  if (!a.rule) return 'Emergency: ' + a.keywords.join(', ');
+  return a.rule + (a.keywords.length ? ': ' + a.keywords.join(', ') : '');
+}
+
 function onAlert(a) {
   state.alerts.unshift(a);
   renderAlerts();
-  feed('alert', 'Emergency: ' + a.keywords.join(', '), a.text.slice(0, 140), fileFromUrl(a.file));
-  toast('Emergency keywords: ' + a.keywords.join(', '), 'bad');
+  feed('alert', alertTitle(a), a.text.slice(0, 140), fileFromUrl(a.file));
+  toast(a.rule ? 'Alert: ' + alertTitle(a) : 'Emergency keywords: ' + a.keywords.join(', '), 'bad');
+  if (alertPrefs.sound) playTone(a.tone);
+  if (alertPrefs.notify && 'Notification' in window && Notification.permission === 'granted') {
+    const n = new Notification(alertTitle(a), { body: a.text.slice(0, 200), tag: a.file });
+    n.onclick = () => { window.focus(); player.load(fileFromUrl(a.file)); };
+  }
 }
+
+// Alert tones: short sine patterns on the shared audio context. [frequency Hz, start s, length s]
+const TONE_PATTERNS = {
+  beep: [[880, 0, 0.15]],
+  double: [[880, 0, 0.12], [880, 0.2, 0.12]],
+  triple: [[988, 0, 0.1], [988, 0.16, 0.1], [988, 0.32, 0.1]],
+  siren: [[650, 0, 0.25], [950, 0.25, 0.25], [650, 0.5, 0.25], [950, 0.75, 0.25]],
+};
+
+function playTone(name) {
+  const pattern = TONE_PATTERNS[name];
+  if (!pattern) return;
+  const ctx = audioContext();
+  const t0 = ctx.currentTime + 0.02;
+  for (const [hz, at, len] of pattern) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = hz;
+    gain.gain.setValueAtTime(0.0001, t0 + at);
+    gain.gain.exponentialRampToValueAtTime(0.25, t0 + at + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t0 + at);
+    osc.stop(t0 + at + len + 0.02);
+  }
+}
+
+// Alert sounds and desktop notifications, per browser.
+const alertPrefs = { sound: false, notify: false };
+try { Object.assign(alertPrefs, JSON.parse(localStorage.getItem('dsd-alert-prefs') || '{}')); } catch { /* defaults */ }
+$('al-sound').checked = alertPrefs.sound;
+$('al-notify').checked = alertPrefs.notify;
+const saveAlertPrefs = () => localStorage.setItem('dsd-alert-prefs', JSON.stringify(alertPrefs));
+$('al-sound').addEventListener('change', (e) => {
+  alertPrefs.sound = e.target.checked;
+  saveAlertPrefs();
+  if (alertPrefs.sound) playTone('beep');              // also unlocks audio, which needs a click
+});
+$('al-notify').addEventListener('change', async (e) => {
+  alertPrefs.notify = e.target.checked;
+  if (alertPrefs.notify && !('Notification' in window)) {
+    alertPrefs.notify = false; toast('This browser has no desktop notifications.', 'bad');
+  } else if (alertPrefs.notify && Notification.permission !== 'granted') {
+    if (await Notification.requestPermission() !== 'granted') { alertPrefs.notify = false; toast('The browser did not allow notifications.', 'bad'); }
+  }
+  e.target.checked = alertPrefs.notify;
+  saveAlertPrefs();
+});
 
 // Live transcript: one line per utterance heard on a recording channel. Clicking the channel listens to it.
 const LIVE_TEXT_MAX = 100;
@@ -863,7 +921,7 @@ function renderAlerts() {
     const f = fileFromUrl(a.file);
     list.append(el('li', { class: 'feed-item feed-alert clickable', onclick: () => player.load(f) },
       el('span', { class: 'feed-time', text: shortTime(a.timestamp) }),
-      el('div', { class: 'feed-body' }, el('strong', { text: `${f.frequency}: ${a.keywords.join(', ')}` }), el('span', { class: 'muted', text: a.text }))));
+      el('div', { class: 'feed-body' }, el('strong', { text: `${f.frequency}: ${alertTitle(a)}` }), el('span', { class: 'muted', text: a.text }))));
   }
 }
 
@@ -981,6 +1039,50 @@ function addChannelRow(ch = {}) {
   return row;
 }
 
+// Alert rules editor (Settings, Alerts). Lists are typed comma separated.
+const TONES = [['beep', 'Beep'], ['double', 'Two beeps'], ['triple', 'Three beeps'], ['siren', 'Siren'], ['none', 'No sound']];
+
+function addRuleRow(r = {}) {
+  const list = (v) => (v || []).join(', ');
+  const field = (cls, label, value, placeholder) => el('label', { class: 'field' }, el('span', { text: label }),
+    el('input', { class: `input ${cls}`, value: value || '', placeholder }));
+  const row = el('div', { class: 'rule-row' },
+    field('r-name', 'Name', r.name, 'Fire dispatch'),
+    field('r-tgs', 'Talkgroups', list(r.talkgroups), '9, 1449'),
+    field('r-srcs', 'Radio IDs', list(r.sources), '2501234'),
+    field('r-tags', 'Talkgroup tags or categories', list(r.tags), 'Fire'),
+    field('r-words', 'Words in the transcript', list(r.keywords), 'help, fire'),
+    el('label', { class: 'field' }, el('span', { text: 'Sound' }),
+      el('select', { class: 'input r-tone' }, TONES.map(([v, t]) => el('option', { value: v, text: t })))),
+    el('div', { class: 'rule-flags' },
+      el('label', { class: 'toggle' }, el('input', { type: 'checkbox', class: 'r-on', checked: r.enabled !== false }), el('span', { text: 'On' })),
+      el('label', { class: 'toggle' }, el('input', { type: 'checkbox', class: 'r-emerg', checked: !!r.emergency }), el('span', { text: 'Radio emergency' })),
+      el('label', { class: 'toggle' }, el('input', { type: 'checkbox', class: 'r-enc', checked: !!r.encrypted }), el('span', { text: 'Encrypted' })),
+      el('label', { class: 'toggle' }, el('input', { type: 'checkbox', class: 'r-hook', checked: r.webhook !== false }), el('span', { text: 'Send to webhook' })),
+      el('button', { type: 'button', class: 'btn', text: 'Remove', onclick: () => row.remove() })));
+  row.querySelector('.r-tone').value = r.tone || 'beep';
+  row.addEventListener('change', () => row.classList.toggle('off', !row.querySelector('.r-on').checked));
+  row.classList.toggle('off', r.enabled === false);
+  $('rule-rows').append(row);
+  return row;
+}
+
+function readRules() {
+  const split = (row, cls) => row.querySelector(cls).value.split(',').map((x) => x.trim()).filter(Boolean);
+  return [...$('rule-rows').children].map((row) => ({
+    name: row.querySelector('.r-name').value.trim(),
+    talkgroups: split(row, '.r-tgs'),
+    sources: split(row, '.r-srcs'),
+    tags: split(row, '.r-tags'),
+    keywords: split(row, '.r-words'),
+    tone: row.querySelector('.r-tone').value,
+    enabled: row.querySelector('.r-on').checked,
+    emergency: row.querySelector('.r-emerg').checked,
+    encrypted: row.querySelector('.r-enc').checked,
+    webhook: row.querySelector('.r-hook').checked,
+  }));
+}
+
 function readChannels() {
   const out = [], errs = [], seen = new Set(), hzs = [];
   for (const row of document.querySelectorAll('.ch-row')) {
@@ -1085,6 +1187,8 @@ async function loadSettings() {
     $('stt-note').textContent = s.ai_available === false ? 'Speech to text is not available on ARM builds.' : '';
     $('s-keywords').value = (s.emergency_keywords || []).join('\n');
     $('s-webhook').value = s.alert_webhook_url || '';
+    $('rule-rows').replaceChildren();
+    (s.alert_rules || []).forEach((r) => addRuleRow(r));
     $('channel-rows').replaceChildren();
     (s.channels || []).forEach((c) => addChannelRow(c));
     channelsSummary();
@@ -1150,6 +1254,7 @@ async function saveSettings(e) {
     live_transcribe: $('s-live-transcribe').checked,
     emergency_keywords: $('s-keywords').value.split('\n').map((s) => s.trim()).filter(Boolean),
     alert_webhook_url: $('s-webhook').value.trim(),
+    alert_rules: readRules(),
     channels: ch.channels,
   };
   try {
@@ -1164,6 +1269,7 @@ async function saveSettings(e) {
 
 $('settings-form').addEventListener('submit', saveSettings);
 $('s-recording-mode').addEventListener('change', recordingModeFields);
+$('add-rule-btn').addEventListener('click', () => addRuleRow().querySelector('.r-name').focus());
 $('reload-settings-btn').addEventListener('click', loadSettings);
 $('webhook-test-btn').addEventListener('click', async () => {
   const out = $('webhook-result');

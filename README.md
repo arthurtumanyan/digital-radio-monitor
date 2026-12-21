@@ -49,6 +49,9 @@ A single page with no build step and no external assets (works offline on the lo
   keeps the CPU busy; not available on ARM.
 - **Talkgroups**: names, tags and categories for talkgroups and radio IDs, which talkgroups are recorded, CSV
   import (dsd-fme `group.csv`, trunk-recorder, RadioReference, unit tags) and export.
+- **Alerts**: emergency keywords plus alert rules by talkgroup, radio ID, talkgroup tag or category, the radio's
+  emergency flag, encryption and words in the transcript, each with its own tone; alerts go to the Alerts panel,
+  the webhook, and (switched on per browser) sounds and desktop notifications.
 - **Logs** with a per-source filter, and **Settings** for every option in `settings.json`.
 - Dark and light themes; installable as a PWA.
 
@@ -137,7 +140,7 @@ CC BY-NC 4.0. See [Speech-to-Text](DOCUMENTATION.md#speech-to-text) for details.
 ```bash
 python3 -m pip install soundfile
 python3 -m unittest discover -s tests
-(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups)
+(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts)
 ```
 
 `tests/replay_test.py` runs the whole multi-channel pipeline on a captured IQ file inside the image (see its header).
