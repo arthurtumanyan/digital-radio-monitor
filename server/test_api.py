@@ -201,6 +201,41 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.getj("/api/audio_files?search=dpmr")["total"], 1)
         self.assertEqual(self.getj("/api/frequencies")["frequencies"], ["446.0000M", "446.2250M", "446.3000M"])
 
+    def test_call_metadata_and_filters(self):
+        day = os.path.join(self.tmp, "voices", "2026-12-21"); os.makedirs(day)
+        self.addCleanup(shutil.rmtree, day, True)
+        calls = {"voice-446.0000M-dmr-8K-1797851175-1797851177-9_2501234.mp3":
+                 {"talkgroup": 9, "source": 2501234, "encrypted": True, "emergency": False, "slot": 2},
+                 "voice-446.0000M-dmr-8K-1797851180-1797851190-100_77.mp3":
+                 {"talkgroup": 100, "source": 77, "encrypted": False, "emergency": True, "slot": 1}}
+        for name, meta in calls.items():
+            open(os.path.join(day, name), "w").close()
+            with open(os.path.join(day, name + ".call.json"), "w") as f:
+                json.dump(meta, f)
+        self.assertEqual(self.getj("/api/audio_files")["total"], 6)
+        d = self.getj("/api/audio_files?talkgroup=9")
+        self.assertEqual(d["total"], 1)
+        self.assertEqual(d["files"][0]["call"]["source"], 2501234)
+        self.assertEqual(self.getj("/api/audio_files?source=77")["files"][0]["call"]["talkgroup"], 100)
+        self.assertEqual(self.getj("/api/audio_files?encrypted=1")["files"][0]["call"]["talkgroup"], 9)
+        self.assertEqual(self.getj("/api/audio_files?call_emergency=1")["files"][0]["call"]["talkgroup"], 100)
+        self.assertEqual(self.getj("/api/audio_files?talkgroup=9&encrypted=1")["total"], 1)
+        self.assertEqual(self.getj("/api/audio_files?talkgroup=9&call_emergency=1")["total"], 0)
+        self.assertEqual(self.getj("/api/audio_files?talkgroup=9&search=2501234")["total"], 1)
+        self.assertEqual(self.getj("/api/audio_files?frequency=446.2250M&talkgroup=9")["total"], 0)
+        slices = [f for f in self.getj("/api/audio_files?frequency=446.3000M")["files"]]
+        self.assertIsNone(slices[0]["call"])
+
+    def test_recording_mode_settings(self):
+        self.post({"recording_mode": "calls", "min_call_seconds": "2.5", "max_call_seconds": 300,
+                   "keep_encrypted_calls": False})
+        s = self.saved()
+        self.assertEqual((s["recording_mode"], s["min_call_seconds"], s["max_call_seconds"], s["keep_encrypted_calls"]),
+                         ("calls", 2.5, 300.0, False))
+        self.post({"recording_mode": "bogus"})
+        self.assertEqual(self.saved()["recording_mode"], "calls")
+        self.post({"recording_mode": "slices", "min_call_seconds": 1, "max_call_seconds": 0, "keep_encrypted_calls": True})
+
     def test_logs_api(self):
         self.assertIn("system", self.getj("/api/log_sources")["sources"])
         self.assertIsInstance(self.getj("/api/logs"), list)

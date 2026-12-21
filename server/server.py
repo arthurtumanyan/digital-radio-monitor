@@ -64,6 +64,7 @@ def _init_mongo():
             col = db["transcripts"]
             col.create_index([("transcript", pymongo.TEXT), ("filename", pymongo.TEXT)])
             col.create_index("filename", unique=True)
+            col.create_index([("call.talkgroup", pymongo.ASCENDING), ("start", pymongo.DESCENDING)])
             mongo_client = client
             mongo_col = col
             log.info(f"MongoDB connected: {MONGO_URL}")
@@ -477,6 +478,15 @@ def parse_filename(abs_path: str) -> dict:
         except (OSError, json.JSONDecodeError) as e:
             log.debug(f"Could not read transcript for {abs_path}: {e}")
 
+    call = None
+    cp = abs_path + ".call.json"
+    if os.path.isfile(cp):
+        try:
+            with open(cp) as f:
+                call = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            log.debug(f"Could not read call metadata for {abs_path}: {e}")
+
     with _active_transcriptions_lock:
         is_transcribing = abs_path in _active_transcriptions
 
@@ -494,7 +504,27 @@ def parse_filename(abs_path: str) -> dict:
         "emergency":       bool(alerts_cached),
         "is_transcribing": is_transcribing,
         "is_transcribed":  os.path.isfile(tp),
+        "call":            call,
     }
+
+
+def call_filters(qs) -> dict:
+    """Call metadata filters of /api/audio_files: talkgroup, source, encrypted=1, call_emergency=1.
+    Keys are fields of a recording's `call`; numeric IDs compare as numbers, like the sidecar stores them."""
+    filters = {}
+    for key in ("talkgroup", "source"):
+        v = qs.get(key, [""])[0].strip()
+        if v:
+            filters[key] = int(v) if v.isdigit() else v
+    for key, param in (("encrypted", "encrypted"), ("emergency", "call_emergency")):
+        if qs.get(param, [""])[0] in ("1", "true"):
+            filters[key] = True
+    return filters
+
+
+def call_matches(item: dict, filters: dict) -> bool:
+    call = item.get("call") or {}
+    return all(call.get(k) == v for k, v in filters.items())
 
 # ── Transcription ──────────────────────────────────────────────────────────────
 _engine_turns = EngineTurns()
@@ -973,6 +1003,7 @@ class Server(http.server.SimpleHTTPRequestHandler):
         search_q  = qs.get("search", [""])[0].strip()
         freq_q    = qs.get("frequency", [""])[0].strip()
         emergency_only = qs.get("emergency", [""])[0] in ("1", "true")
+        call_f = call_filters(qs)
 
         if mongo_col is not None and search_q:
             query = {"$or": [
@@ -983,6 +1014,8 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 query = {"$and": [query, {"frequency": freq_q}]}
             if emergency_only:
                 query = {"$and": [query, {"emergency": True}]}
+            if call_f:
+                query = {"$and": [query, {f"call.{k}": v for k, v in call_f.items()}]}
             total = mongo_col.count_documents(query)
             pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
             page  = min(page, pages)
@@ -1013,12 +1046,14 @@ class Server(http.server.SimpleHTTPRequestHandler):
         if freq_q:
             all_f = [f for f in all_f if os.path.basename(f).split("-")[1:2] == [freq_q]]
         
-        if (search_q and mongo_col is None) or emergency_only:
+        if (search_q and mongo_col is None) or emergency_only or call_f:
             parsed_all = [parse_filename(f) for f in all_f]
             filtered = []
             lower_q = search_q.lower()
             for d in parsed_all:
                 if emergency_only and not d["emergency"]:
+                    continue
+                if not call_matches(d, call_f):
                     continue
                 if not lower_q or lower_q in d["filename"].lower() or (d["transcript"] and lower_q in d["transcript"].lower()):
                     filtered.append(d)

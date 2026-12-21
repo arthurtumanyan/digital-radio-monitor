@@ -60,7 +60,10 @@ streams never block other requests). Events, each with a JSON body:
 A slow client loses events rather than slowing the server; the browser reconnects by itself and reloads lists
 from the REST API.
 
-`GET /api/audio_files` also accepts `emergency=1` (only recordings whose transcript matched a keyword).
+`GET /api/audio_files` also accepts `emergency=1` (only recordings whose transcript matched a keyword). Each item
+carries `call`, the content of its `.call.json` in call mode (`null` for slices), and the list can be filtered on
+it: `talkgroup=<id>`, `source=<id>`, `encrypted=1` and `call_emergency=1` (the radio's emergency flag, not a
+keyword). Filters combine with each other, with `frequency` and with `search`.
 `GET /api/transcribe/status` returns `segments` (`[{start, end, text}]`, seconds) when the engine reports timing
 (Whisper does; OhanASR returns plain text).
 
