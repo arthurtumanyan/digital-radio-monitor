@@ -104,7 +104,7 @@ function playOrToggle(f) {
 }
 
 // ── Router ──────────────────────────────────────────────────────────────
-const VIEWS = ['monitor', 'recordings', 'logs', 'settings'];
+const VIEWS = ['monitor', 'recordings', 'talkgroups', 'logs', 'settings'];
 
 function route() {
   const v = (location.hash.match(/^#\/(\w+)/) || [])[1];
@@ -112,6 +112,7 @@ function route() {
   for (const name of VIEWS) $(`view-${name}`).hidden = name !== state.view;
   document.querySelectorAll('.rail a').forEach((a) => a.classList.toggle('active', a.dataset.view === state.view));
   if (state.view === 'recordings') loadRecordings();
+  if (state.view === 'talkgroups') loadLists();
   if (state.view === 'logs') pollLogs();
   if (state.view === 'settings') loadSettings();
   syncBand();
@@ -670,10 +671,12 @@ function callTags(c) {
     state.page = 1;
     loadRecordings();
   };
-  const tg = c.talkgroup_name ? `TG ${c.talkgroup} ${c.talkgroup_name}` : `TG ${c.talkgroup}`;
+  const tgName = c.talkgroup_alias || c.talkgroup_name;
+  const tg = tgName ? `TG ${c.talkgroup} ${tgName}` : `TG ${c.talkgroup}`;
   return [
     c.talkgroup != null ? el('button', { type: 'button', class: 'tag', text: tg, title: 'Show this talkgroup only', onclick: pick('talkgroup', c.talkgroup) }) : null,
-    c.source != null ? el('button', { type: 'button', class: 'tag', text: `ID ${c.source}`, title: c.talker_alias || 'Show this radio only', onclick: pick('source', c.source) }) : null,
+    c.source != null ? el('button', { type: 'button', class: 'tag', text: c.source_alias ? `ID ${c.source} ${c.source_alias}` : `ID ${c.source}`,
+      title: c.talker_alias || 'Show this radio only', onclick: pick('source', c.source) }) : null,
     c.slot ? el('span', { class: 'tag', text: `TS${c.slot}` }) : null,
     c.call_type === 'private' ? el('span', { class: 'tag', text: 'Private' }) : null,
     c.encrypted ? el('span', { class: 'tag warn', text: 'Encrypted', title: c.algorithm ? `Algorithm ${c.algorithm}, key ${c.key_id}` : '' }) : null,
@@ -764,6 +767,87 @@ for (const [id, key] of [['flt-talkgroup', 'talkgroup'], ['flt-source', 'source'
     timer = setTimeout(() => { state[key] = e.target.value.trim(); state.page = 1; loadRecordings(); }, 300);
   });
 }
+
+// ── Talkgroups and radio IDs ────────────────────────────────────────────
+const lists = { kind: 'talkgroups', q: '' };
+
+async function loadLists() {
+  const tg = lists.kind === 'talkgroups';
+  document.querySelectorAll('[data-tg-only]').forEach((n) => { n.hidden = !tg; });
+  $('tg-title').textContent = tg ? 'Talkgroups' : 'Radio IDs';
+  $('tg-export').href = '/api/talkgroups/export?kind=' + lists.kind;
+  const q = new URLSearchParams({ kind: lists.kind, limit: '500' });
+  if (lists.q) q.set('q', lists.q);
+  try {
+    const d = await api('/api/talkgroups?' + q);
+    $('tg-count').textContent = `${d.total} ${tg ? 'talkgroup' : 'radio ID'}${d.total === 1 ? '' : 's'}` + (lists.q ? ` matching "${lists.q}"` : '');
+    $('tg-record-unknown').checked = d.record_unknown !== false;
+    $('tg-rows').replaceChildren(...d.items.map(listRow));
+    $('tg-more').hidden = d.total <= d.items.length;
+    $('tg-more').textContent = `Showing the first ${d.items.length}; search to find the others.`;
+  } catch (e) {
+    $('tg-rows').replaceChildren(el('tr', {}, el('td', { colspan: '6', class: 'muted', text: 'Could not load the list: ' + e.message })));
+  }
+}
+
+function listRow(item) {
+  const tg = lists.kind === 'talkgroups';
+  const save = (field, value) => saveListItem({ id: item.id, [field]: value });
+  const cell = (field) => el('td', {}, el('input', { class: 'input', value: item[field] || '', 'aria-label': field,
+    onchange: (e) => save(field, e.target.value.trim()) }));
+  const row = el('tr', { class: tg && !item.record ? 'off' : '' },
+    el('td', { class: 'mono', text: String(item.id) }),
+    cell('name'), cell('tag'),
+    tg ? cell('category') : null,
+    tg ? el('td', {}, el('input', { type: 'checkbox', checked: item.record, 'aria-label': 'Record calls',
+      onchange: (e) => { row.classList.toggle('off', !e.target.checked); save('record', e.target.checked); } })) : null,
+    el('td', {}, el('button', { type: 'button', class: 'btn', text: 'Delete', onclick: async () => {
+      try { await postJSON('/api/talkgroups', { kind: lists.kind, delete: [item.id] }); row.remove(); } catch (e) { toast('Not deleted: ' + e.message, 'bad'); }
+    } })));
+  return row;
+}
+
+async function saveListItem(item) {
+  try {
+    await postJSON('/api/talkgroups', { kind: lists.kind, upsert: [item] });
+  } catch (e) {
+    toast('Not saved: ' + e.message, 'bad');
+  }
+}
+
+$('tg-kind').addEventListener('change', (e) => { lists.kind = e.target.value; loadLists(); });
+let listSearchTimer = null;
+$('tg-search').addEventListener('input', (e) => {
+  clearTimeout(listSearchTimer);
+  listSearchTimer = setTimeout(() => { lists.q = e.target.value.trim(); loadLists(); }, 250);
+});
+$('tg-add').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const item = { id: $('tg-new-id').value.trim(), name: $('tg-new-name').value.trim(), tag: $('tg-new-tag').value.trim() };
+  if (lists.kind === 'talkgroups') item.category = $('tg-new-category').value.trim();
+  try {
+    await postJSON('/api/talkgroups', { kind: lists.kind, upsert: [item] });
+    $('tg-add').reset();
+    loadLists();
+  } catch (err) {
+    toast('Not added: ' + err.message, 'bad');
+  }
+});
+$('tg-import').addEventListener('click', async () => {
+  const file = $('tg-file').files[0];
+  if (!file) { $('tg-msg').textContent = 'Choose a CSV file first.'; return; }
+  $('tg-msg').textContent = 'Importing...';
+  try {
+    const d = await postJSON('/api/talkgroups/import', { kind: lists.kind, csv: await file.text(), replace: $('tg-replace').checked });
+    $('tg-msg').textContent = `Imported ${d.imported}; ${d.total} in the list.`;
+    loadLists();
+  } catch (e) {
+    $('tg-msg').textContent = 'Not imported: ' + e.message;
+  }
+});
+$('tg-record-unknown').addEventListener('change', async (e) => {
+  try { await postJSON('/api/settings', { record_unknown_talkgroups: e.target.checked }); } catch (err) { toast('Not saved: ' + err.message, 'bad'); }
+});
 
 // ── Alerts ──────────────────────────────────────────────────────────────
 function renderAlerts() {

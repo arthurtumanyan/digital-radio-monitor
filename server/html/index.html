@@ -24,6 +24,7 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M3 12h3l3-8 4 16 3-8h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="7.5" cy="7.5" r="1.5" fill="currentColor"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 17l6-5-6-5M12 19h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -62,6 +63,7 @@
   <nav class="rail" aria-label="Sections">
     <a href="#/monitor" data-view="monitor"><svg><use href="#i-monitor"/></svg><span>Monitor</span></a>
     <a href="#/recordings" data-view="recordings"><svg><use href="#i-list"/></svg><span>Recordings</span></a>
+    <a href="#/talkgroups" data-view="talkgroups"><svg><use href="#i-tag"/></svg><span>Talkgroups</span></a>
     <a href="#/logs" data-view="logs"><svg><use href="#i-terminal"/></svg><span>Logs</span></a>
     <a href="#/settings" data-view="settings"><svg><use href="#i-gear"/></svg><span>Settings</span></a>
   </nav>
@@ -127,6 +129,45 @@
     </section>
 
     <!-- Logs -->
+    <section id="view-talkgroups" class="view" hidden>
+      <div class="page-head">
+        <div><h1>Talkgroups</h1><p class="muted">Names for talkgroups and radio IDs, and which talkgroups are recorded (one file per call)</p></div>
+        <div class="page-actions">
+          <select id="tg-kind" class="input" aria-label="List"><option value="talkgroups">Talkgroups</option><option value="radio_ids">Radio IDs</option></select>
+          <input id="tg-search" class="input" type="search" placeholder="Search ID, name, tag" aria-label="Search the list" />
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2 id="tg-title">Talkgroups</h2><span id="tg-count" class="muted small"></span></div>
+        <form id="tg-add" class="tg-add">
+          <input id="tg-new-id" class="input mono" placeholder="ID" aria-label="ID" required />
+          <input id="tg-new-name" class="input" placeholder="Name" aria-label="Name" />
+          <input id="tg-new-tag" class="input" placeholder="Tag" aria-label="Tag" />
+          <input id="tg-new-category" class="input" placeholder="Category" aria-label="Category" data-tg-only />
+          <button class="btn primary" type="submit">Add</button>
+        </form>
+        <div class="tg-wrap">
+          <table class="tg-table">
+            <thead><tr><th>ID</th><th>Name</th><th>Tag</th><th data-tg-only>Category</th><th data-tg-only>Record</th><th></th></tr></thead>
+            <tbody id="tg-rows"></tbody>
+          </table>
+        </div>
+        <p id="tg-more" class="muted small" hidden></p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Import and export</h2></div>
+        <p class="muted small">CSV from dsd-fme (group.csv), trunk-recorder or RadioReference for talkgroups; trunk-recorder unit tags (ID,name) for radio IDs. Export writes trunk-recorder's format. Talkgroups marked B in dsd-fme, or with priority -1, are not recorded.</p>
+        <div class="tg-io">
+          <input id="tg-file" type="file" accept=".csv,text/csv,text/plain" aria-label="CSV file" />
+          <label class="toggle"><input id="tg-replace" type="checkbox" /><span>Replace the whole list</span></label>
+          <button id="tg-import" class="btn" type="button">Import</button>
+          <a id="tg-export" class="btn" href="/api/talkgroups/export?kind=talkgroups" download>Export CSV</a>
+          <span id="tg-msg" class="muted small"></span>
+        </div>
+        <label class="toggle field-toggle" data-tg-only><input id="tg-record-unknown" type="checkbox" /><span>Record talkgroups that are not in the list</span></label>
+      </div>
+    </section>
+
     <section id="view-logs" class="view" hidden>
       <div class="page-head">
         <div><h1>Logs</h1><p class="muted">Decoder and capture output</p></div>

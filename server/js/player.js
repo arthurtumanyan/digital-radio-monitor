@@ -425,7 +425,10 @@ function estimateRange(samples) {
 export function describe(f) {
   const parts = [];
   if (f.modulation) parts.push(f.modulation.toUpperCase());
-  if (f.call && f.call.talkgroup != null) parts.push(`TG ${f.call.talkgroup} from ${f.call.source}`);
+  if (f.call && f.call.talkgroup != null) {
+    const c = f.call;
+    parts.push(`TG ${c.talkgroup}${c.talkgroup_alias ? ' ' + c.talkgroup_alias : ''} from ${c.source_alias || c.source}`);
+  }
   if (f.start) parts.push(new Date(f.start).toLocaleString());
   const d = recordingSeconds(f);
   if (d) parts.push(formatTime(d));

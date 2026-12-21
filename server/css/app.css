@@ -348,3 +348,14 @@ body.player-open .toasts { bottom: calc(var(--player-h) + 16px); }
   .tap-form, .tap-form .input { width: 100%; }
   .listen-list { grid-template-columns: 1fr; }
 }
+
+/* Talkgroups */
+.tg-add, .tg-io { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.tg-add .input { width: 150px; }
+.tg-wrap { overflow-x: auto; }
+.tg-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tg-table th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.tg-table td { padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.tg-table td .input { height: 30px; width: 100%; background: transparent; border-color: transparent; }
+.tg-table td .input:focus { border-color: var(--line); background: var(--input); }
+.tg-table tr.off td { opacity: .6; }

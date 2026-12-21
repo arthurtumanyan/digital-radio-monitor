@@ -47,6 +47,8 @@ A single page with no build step and no external assets (works offline on the lo
   cut into utterances and transcribed as it is said; lines with emergency keywords are marked at once. It uses the
   same engine as the recordings and goes before recordings waiting to be transcribed. Off by default because it
   keeps the CPU busy; not available on ARM.
+- **Talkgroups**: names, tags and categories for talkgroups and radio IDs, which talkgroups are recorded, CSV
+  import (dsd-fme `group.csv`, trunk-recorder, RadioReference, unit tags) and export.
 - **Logs** with a per-source filter, and **Settings** for every option in `settings.json`.
 - Dark and light themes; installable as a PWA.
 
