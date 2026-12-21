@@ -80,6 +80,9 @@ Initial boot states are derived from Environment Variables, which are then saved
 - **`archive_dir`**: The physical storage location for recordings.
 - **`file_size_limit_mb`**: Maximum WAV chunk size before the decoder is restarted and the file is rotated (default `5.0` MB).
 - **`file_max_age_minutes`**: Maximum age of a WAV chunk before it is rotated even if it is smaller than the size limit (default `15`, `0` disables).
+- **`retention_days`**, **`retention_max_gb`**: Every 10 minutes recordings older than `retention_days` are deleted,
+  then the oldest ones until the archive (with transcripts and call metadata) is under `retention_max_gb`. `0`
+  switches a limit off (default: keep everything). Deletions are logged and removed from MongoDB.
 - **`recording_mode`**: `slices` (default) cuts each channel into files by size and age; `calls` writes one file
   per call with its talkgroup, radio ID and flags. See [Per-call recording](#per-call-recording).
 - **`min_call_seconds`**: Call mode only. Calls shorter than this are deleted (default `1`).

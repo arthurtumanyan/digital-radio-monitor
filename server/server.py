@@ -13,6 +13,7 @@ import socket
 import subprocess
 import signal
 import threading
+import time
 import json
 import logging
 import math
@@ -40,6 +41,7 @@ import alerts
 import uploads
 import mqtt
 import trunking
+import retention
 from events import EventBus
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -169,6 +171,10 @@ _DEFAULT_SETTINGS = {
     # (frequency / channels on device_index) can be switched off to leave every dongle to them.
     "trunked_systems": [],
     "conventional_enabled": True,
+    # Archive retention: recordings older than this many days are deleted (0 = keep), then the oldest until the
+    # archive is under retention_max_gb (0 = no limit). Checked every 10 minutes.
+    "retention_days": 0,
+    "retention_max_gb": 0,
     "uploads": [],
     "mqtt": {"enabled": False, "host": "", "port": 1883, "topic": "digital-radio-monitor", "username": "", "password": ""},
 }
@@ -222,7 +228,7 @@ _ALLOWED_SETTINGS_KEYS = {
     "emergency_keywords", "alert_webhook_url", "archive_dir", "file_size_limit_mb", "file_max_age_minutes",
     "channels", "min_recording_kb", "recording_mode", "min_call_seconds", "max_call_seconds", "keep_encrypted_calls",
     "record_unknown_talkgroups", "alert_rules", "uploads", "mqtt",
-    "trunked_systems", "conventional_enabled",
+    "trunked_systems", "conventional_enabled", "retention_days", "retention_max_gb",
 }
 RECORDING_MODES = ("slices", "calls")
 
@@ -277,7 +283,7 @@ def update_settings(partial: dict):
         # Type-cast numeric fields
         int_fields = {"page_size", "ppm", "bandwidth", "squelch", "device_index"}
         float_fields = {"gain", "file_size_limit_mb", "file_max_age_minutes", "min_recording_kb",
-                        "min_call_seconds", "max_call_seconds"}
+                        "min_call_seconds", "max_call_seconds", "retention_days", "retention_max_gb"}
         bool_fields = {"auto_transcribe", "live_transcribe", "keep_encrypted_calls", "record_unknown_talkgroups",
                        "conventional_enabled"}
         for k, v in partial.items():
@@ -688,6 +694,49 @@ def status_snapshot() -> dict:
             "taps": live_hub.tap_list() if live_hub else [],
             "live_stt": live_stt_enabled(), "ai_available": AI_AVAILABLE,
             "trunked": live.get("trunked", []), "conventional": get_setting("conventional_enabled", True) is not False}
+
+
+def apply_retention() -> int:
+    """Delete what the retention settings say to; returns how many recordings went."""
+    try:
+        days = max(0.0, float(get_setting("retention_days", 0) or 0))
+        max_gb = max(0.0, float(get_setting("retention_max_gb", 0) or 0))
+    except (TypeError, ValueError):
+        return 0
+    if not days and not max_gb:
+        return 0
+    files = []
+    for path in get_audio_files():
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        side = sum(os.path.getsize(path + x) for x in retention.SIDECARS if os.path.exists(path + x))
+        files.append((path, st.st_mtime, st.st_size + side))
+    doomed = retention.plan(files, time.time(), days, int(max_gb * 1024 ** 3))
+    if not doomed:
+        return 0
+    freed = sum(retention.delete(p, audio_dir()) for p in doomed)
+    if mongo_col is not None:
+        try:
+            mongo_col.delete_many({"filename": {"$in": [os.path.basename(p) for p in doomed]}})
+        except Exception as e:
+            log.error(f"Retention: MongoDB cleanup failed: {e}")
+    msg = f"Retention: deleted {len(doomed)} recordings ({freed / 1024 ** 2:.1f} MB)"
+    log.info(msg)
+    if process_runner:
+        process_runner.log_queue.append(f"[system] {msg}")
+    return len(doomed)
+
+
+def _retention_worker():
+    time.sleep(60)
+    while True:
+        try:
+            apply_retention()
+        except Exception as e:
+            log.error(f"Retention failed: {e}")
+        time.sleep(600)
 
 
 def _status_broadcaster():
@@ -1670,6 +1719,7 @@ if __name__ == "__main__":
     process_runner.start()
     signal.signal(signal.SIGTERM, _handle_sigterm)
     threading.Thread(target=_status_broadcaster, daemon=True).start()
+    threading.Thread(target=_retention_worker, daemon=True).start()
 
     # Threaded: event streams stay open for as long as a browser tab does.
     http.server.ThreadingHTTPServer.daemon_threads = True

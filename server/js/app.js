@@ -1408,6 +1408,8 @@ async function loadSettings() {
     $('s-file-size').value = s.file_size_limit_mb ?? 5;
     $('s-file-age').value = s.file_max_age_minutes ?? 15;
     $('s-min-kb').value = s.min_recording_kb ?? 0;
+    $('s-ret-days').value = s.retention_days ?? 0;
+    $('s-ret-gb').value = s.retention_max_gb ?? 0;
     $('s-recording-mode').value = s.recording_mode === 'calls' ? 'calls' : 'slices';
     $('s-min-call').value = s.min_call_seconds ?? 1;
     $('s-max-call').value = s.max_call_seconds ?? 0;
@@ -1487,6 +1489,8 @@ async function saveSettings(e) {
     file_size_limit_mb: num('s-file-size', 5),
     file_max_age_minutes: Math.max(0, num('s-file-age', 15)),
     min_recording_kb: Math.max(0, num('s-min-kb', 0)),
+    retention_days: Math.max(0, num('s-ret-days', 0)),
+    retention_max_gb: Math.max(0, num('s-ret-gb', 0)),
     recording_mode: $('s-recording-mode').value,
     min_call_seconds: Math.max(0, num('s-min-call', 1)),
     max_call_seconds: Math.max(0, num('s-max-call', 0)),

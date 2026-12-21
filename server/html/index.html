@@ -265,6 +265,8 @@
             <label class="field" data-slices-only><span>Split file at size (MB)</span><input id="s-file-size" class="input" type="number" min="0.1" step="0.1" /></label>
             <label class="field" data-slices-only><span>Split file after (minutes, 0 = never)</span><input id="s-file-age" class="input" type="number" min="0" step="1" /></label>
             <label class="field"><span>Discard recordings smaller than (KB, 0 = keep all)</span><input id="s-min-kb" class="input" type="number" min="0" step="10" /></label>
+            <label class="field"><span>Delete recordings older than (days, 0 = keep)</span><input id="s-ret-days" class="input" type="number" min="0" step="1" /></label>
+            <label class="field"><span>Keep the archive under (GB, 0 = no limit; oldest go first)</span><input id="s-ret-gb" class="input" type="number" min="0" step="0.5" /></label>
             <label class="field"><span>Recordings per page</span><input id="s-page-size" class="input" type="number" min="5" max="200" step="1" /></label>
           </div>
         </div>

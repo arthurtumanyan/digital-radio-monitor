@@ -84,6 +84,8 @@ the same as in single-channel mode.
   recording of its own with its talkgroup, radio ID, slot, encryption and emergency flags in `<file>.call.json`
   (see [Per-call recording](DOCUMENTATION.md#per-call-recording)). Short calls can be dropped, long ones split, and
   encrypted ones deleted.
+- **Retention**: recordings older than N days, or the oldest beyond a size limit, are deleted (Settings,
+  Recording files).
 - **Small recordings**: `min_recording_kb` (Settings, Recording files) deletes encoded recordings smaller than N KB before
   they are indexed (0 = keep everything). Idle repeaters otherwise leave a 0.1-2 s file at every rotation.
 - **Mobile / PWA**: `manifest.webmanifest` and `sw.js` make the UI installable on HTTPS or localhost; the service
@@ -147,7 +149,7 @@ CC BY-NC 4.0. See [Speech-to-Text](DOCUMENTATION.md#speech-to-text) for details.
 ```bash
 python3 -m pip install soundfile
 python3 -m unittest discover -s tests
-(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts test_uploads test_trunking)
+(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts test_uploads test_trunking test_retention)
 ```
 
 `tests/replay_test.py` runs the whole multi-channel pipeline on a captured IQ file inside the image (see its header).
