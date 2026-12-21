@@ -93,6 +93,18 @@
         <p class="muted small band-note">Click a recording channel to hear its decoded voice, or anywhere else to listen to it as analog FM. Recording goes on either way.</p>
       </div>
       <div class="mon-columns">
+        <div id="scanner-card" class="card">
+          <div class="card-head"><h2>Scanner</h2><label class="toggle"><input id="sc-on" type="checkbox" /><span>Play new calls as they come in</span></label></div>
+          <p class="sc-now"><span id="sc-now" class="muted">Nothing played yet.</span> <span id="sc-queue" class="muted small"></span></p>
+          <div class="sc-actions">
+            <button id="sc-skip" type="button" class="btn" title="Play the next call in the queue">Skip</button>
+            <button id="sc-replay" type="button" class="btn" title="Play the last call again">Replay last</button>
+            <button id="sc-hold" type="button" class="btn" title="Play only the talkgroup of the call playing now">Hold talkgroup</button>
+            <button id="sc-avoid" type="button" class="btn" title="Never play the talkgroup of the call playing now">Avoid talkgroup</button>
+            <select id="sc-channel" class="input" aria-label="Channel to play"><option value="">All channels</option></select>
+          </div>
+          <div id="sc-filters" class="chips"></div>
+        </div>
         <div id="listen-card" class="card" hidden>
           <div class="card-head"><h2>Listening</h2><span class="muted small">Live audio while the recorder keeps running</span></div>
           <div id="listen-list" class="listen-list"></div>

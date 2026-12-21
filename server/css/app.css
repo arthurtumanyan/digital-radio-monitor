@@ -360,7 +360,8 @@ body.player-open .toasts { bottom: calc(var(--player-h) + 16px); }
 .tg-table td .input:focus { border-color: var(--line); background: var(--input); }
 .tg-table tr.off td { opacity: .6; }
 
-/* Alert rules */
+/* Scanner and alert rules */
+.sc-now { margin: 0 0 10px; }
 .sc-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
 .sc-actions .input { width: auto; }
 .sub-head { font-size: 14px; margin: 18px 0 6px; }

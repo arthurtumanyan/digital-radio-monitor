@@ -49,6 +49,8 @@ A single page with no build step and no external assets (works offline on the lo
   keeps the CPU busy; not available on ARM.
 - **Talkgroups**: names, tags and categories for talkgroups and radio IDs, which talkgroups are recorded, CSV
   import (dsd-fme `group.csv`, trunk-recorder, RadioReference, unit tags) and export.
+- **Scanner** (Monitor): plays new recordings one after another as they arrive, like a scanner: hold one
+  talkgroup, avoid talkgroups, limit to one channel, skip and replay the last call. Settings are kept per browser.
 - **Alerts**: emergency keywords plus alert rules by talkgroup, radio ID, talkgroup tag or category, the radio's
   emergency flag, encryption and words in the transcript, each with its own tone; alerts go to the Alerts panel,
   the webhook, and (switched on per browser) sounds and desktop notifications.

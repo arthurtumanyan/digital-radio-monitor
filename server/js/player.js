@@ -47,6 +47,7 @@ export class Player {
     a.addEventListener('pause', () => this._syncPlay());
     a.addEventListener('ended', () => {
       this._syncPlay();
+      if (this.hooks.onEnded?.()) return;            // the scanner plays its next call
       if (this.$('.pl-autonext').checked) this.hooks.onNext();
     });
     a.addEventListener('loadedmetadata', () => {

@@ -95,6 +95,7 @@ const player = new Player($('player'), {
   onTranscribe: (f) => transcribe(f),
   onClose: () => markPlaying(),
   onState: () => markPlaying(),
+  onEnded: () => scanner.on && scannerNext(),
 });
 
 // Clicking the selected recording pauses or resumes it; any other recording is loaded and played.
@@ -151,6 +152,7 @@ function feed(kind, title, detail, file) {
 
 function onRecording(f) {
   if (f.frequency) state.lastByFreq.set(f.frequency, f.end || f.start);
+  scannerOnRecording(f);
   feed('rec', `New recording on ${f.frequency}`, describe(f), f);
   if (state.view === 'recordings' && state.page === 1 && !state.search && !state.emergency && !callFilterActive()
       && (!state.freq || state.freq === f.frequency)) {
@@ -243,6 +245,108 @@ $('al-notify').addEventListener('change', async (e) => {
   saveAlertPrefs();
 });
 
+// ── Scanner: plays new calls one after another, with hold, avoid and replay ──
+const scanner = { on: false, queue: [], hold: null, avoid: [], channel: '', last: null };
+try { Object.assign(scanner, JSON.parse(localStorage.getItem('dsd-scanner') || '{}'), { queue: [], last: null }); } catch { /* defaults */ }
+
+function saveScanner() {
+  const { on, hold, avoid, channel } = scanner;
+  localStorage.setItem('dsd-scanner', JSON.stringify({ on, hold, avoid, channel }));
+}
+
+function scannerWants(f) {
+  if (scanner.channel && f.frequency !== scanner.channel) return false;
+  const tg = f.call && f.call.talkgroup != null ? String(f.call.talkgroup) : null;
+  if (scanner.hold != null && tg !== scanner.hold) return false;
+  return !(tg && scanner.avoid.includes(tg));
+}
+
+function scannerIdle() {
+  return !player.file || player.audio.paused || player.audio.ended;
+}
+
+function scannerNext() {
+  const f = scanner.queue.shift();
+  if (f) {
+    scanner.last = f;
+    player.load(f);
+  }
+  renderScanner();
+  return !!f;
+}
+
+function scannerOnRecording(f) {
+  if (!scanner.on || !scannerWants(f)) return;
+  scanner.queue.push(f);
+  if (scanner.queue.length > 50) scanner.queue.shift();       // stay near live when calls come faster than they play
+  if (scannerIdle()) scannerNext();
+  else renderScanner();
+}
+
+function callLabel(f) {
+  const c = f.call;
+  if (!c || c.talkgroup == null) return f.frequency;
+  const tg = c.talkgroup_alias || c.talkgroup_name;
+  return `${f.frequency} · TG ${c.talkgroup}${tg ? ' ' + tg : ''} · ${c.source_alias || 'ID ' + c.source}`;
+}
+
+function currentTalkgroup() {
+  const f = player.file || scanner.last;
+  return f && f.call && f.call.talkgroup != null ? String(f.call.talkgroup) : null;
+}
+
+function renderScanner() {
+  $('sc-on').checked = scanner.on;
+  $('sc-now').textContent = scanner.last ? 'Last: ' + callLabel(scanner.last) : (scanner.on ? 'Waiting for calls.' : 'Off.');
+  $('sc-queue').textContent = scanner.queue.length ? `${scanner.queue.length} waiting` : '';
+  if ([...$('sc-channel').options].some((o) => o.value === scanner.channel)) $('sc-channel').value = scanner.channel;
+  const chips = [];
+  if (scanner.hold != null) chips.push(el('button', { type: 'button', class: 'chip active', text: `Holding TG ${scanner.hold} ×`,
+    title: 'Release the hold', onclick: () => { scanner.hold = null; saveScanner(); renderScanner(); } }));
+  for (const tg of scanner.avoid) chips.push(el('button', { type: 'button', class: 'chip', text: `Avoiding TG ${tg} ×`,
+    title: 'Play this talkgroup again', onclick: () => { scanner.avoid = scanner.avoid.filter((x) => x !== tg); saveScanner(); renderScanner(); } }));
+  $('sc-filters').replaceChildren(...chips);
+}
+
+function syncScannerChannels(list) {
+  const sel = $('sc-channel');
+  const want = ['', ...list.map((c) => c.frequency).filter(Boolean)];
+  if ([...sel.options].map((o) => o.value).join() === want.join()) return;
+  sel.replaceChildren(...want.map((v) => el('option', { value: v, text: v || 'All channels' })));
+  renderScanner();
+}
+
+$('sc-on').addEventListener('change', (e) => {
+  scanner.on = e.target.checked;
+  if (!scanner.on) scanner.queue = [];
+  saveScanner(); renderScanner();
+});
+$('sc-skip').addEventListener('click', () => { if (!scannerNext()) player.audio.pause(); });
+$('sc-replay').addEventListener('click', () => { if (scanner.last) player.load(scanner.last); });
+$('sc-hold').addEventListener('click', () => {
+  const tg = currentTalkgroup();
+  if (!tg) { toast('Play a call with a talkgroup first.', 'bad'); return; }
+  scanner.hold = tg;
+  scanner.queue = scanner.queue.filter(scannerWants);
+  saveScanner(); renderScanner();
+});
+$('sc-avoid').addEventListener('click', () => {
+  const tg = currentTalkgroup();
+  if (!tg) { toast('Play a call with a talkgroup first.', 'bad'); return; }
+  if (!scanner.avoid.includes(tg)) scanner.avoid.push(tg);
+  if (scanner.hold === tg) scanner.hold = null;
+  scanner.queue = scanner.queue.filter(scannerWants);
+  saveScanner();
+  if (player.file && player.file.call && String(player.file.call.talkgroup) === tg && !scannerNext()) player.audio.pause();
+  renderScanner();
+});
+$('sc-channel').addEventListener('change', (e) => {
+  scanner.channel = e.target.value;
+  scanner.queue = scanner.queue.filter(scannerWants);
+  saveScanner(); renderScanner();
+});
+renderScanner();
+
 // Live transcript: one line per utterance heard on a recording channel. Clicking the channel listens to it.
 const LIVE_TEXT_MAX = 100;
 
@@ -292,6 +396,7 @@ function channelList(st) {
 }
 
 function renderStatus(st) {
+  syncScannerChannels(channelList(st));
   state.status = st;
   const chans = channelList(st);
   const running = chans.filter((c) => c.state === 'running').length;
