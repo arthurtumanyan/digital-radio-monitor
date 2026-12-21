@@ -67,6 +67,10 @@ the same as in single-channel mode.
 - **Per channel**: decoder mode, fine tune (Hz), **bandwidth** (8/12/16/24 kHz channel filter, default 12) and **squelch** (dB, empty = off). Squelch gates what is
   sent to the decoder (0.5 s pre-roll, 1.5 s hang), saves CPU on quiet channels, and changes apply without a restart. The
   live level, noise floor and gate state are shown on each channel card and under each channel row in Settings.
+- **One file per call**: with *Recording* set to *One file per call* (Settings, Recording files), every call is a
+  recording of its own with its talkgroup, radio ID, slot, encryption and emergency flags in `<file>.call.json`
+  (see [Per-call recording](DOCUMENTATION.md#per-call-recording)). Short calls can be dropped, long ones split, and
+  encrypted ones deleted.
 - **Small recordings**: `min_recording_kb` (Settings, Recording files) deletes encoded recordings smaller than N KB before
   they are indexed (0 = keep everything). Idle repeaters otherwise leave a 0.1-2 s file at every rotation.
 - **Mobile / PWA**: `manifest.webmanifest` and `sw.js` make the UI installable on HTTPS or localhost; the service
@@ -130,7 +134,7 @@ CC BY-NC 4.0. See [Speech-to-Text](DOCUMENTATION.md#speech-to-text) for details.
 ```bash
 python3 -m pip install soundfile
 python3 -m unittest discover -s tests
-(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt)
+(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls)
 ```
 
 `tests/replay_test.py` runs the whole multi-channel pipeline on a captured IQ file inside the image (see its header).

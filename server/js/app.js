@@ -937,6 +937,11 @@ async function loadSettings() {
     $('s-file-size').value = s.file_size_limit_mb ?? 5;
     $('s-file-age').value = s.file_max_age_minutes ?? 15;
     $('s-min-kb').value = s.min_recording_kb ?? 0;
+    $('s-recording-mode').value = s.recording_mode === 'calls' ? 'calls' : 'slices';
+    $('s-min-call').value = s.min_call_seconds ?? 1;
+    $('s-max-call').value = s.max_call_seconds ?? 0;
+    $('s-keep-encrypted').checked = s.keep_encrypted_calls !== false;
+    recordingModeFields();
     $('s-page-size').value = s.page_size || 10;
     $('s-stt-language').value = s.stt_language || 'hy';
     if (!$('s-stt-language').value) $('s-stt-language').append(el('option', { value: s.stt_language, text: s.stt_language, selected: true }));
@@ -958,6 +963,13 @@ async function loadSettings() {
   } catch (e) {
     setMsg('Could not load settings: ' + e.message, 'bad');
   }
+}
+
+// Show only the file options of the selected recording mode.
+function recordingModeFields() {
+  const calls = $('s-recording-mode').value === 'calls';
+  document.querySelectorAll('[data-calls-only]').forEach((n) => { n.hidden = !calls; });
+  document.querySelectorAll('[data-slices-only]').forEach((n) => { n.hidden = calls; });
 }
 
 async function loadDevices(current) {
@@ -995,6 +1007,10 @@ async function saveSettings(e) {
     file_size_limit_mb: num('s-file-size', 5),
     file_max_age_minutes: Math.max(0, num('s-file-age', 15)),
     min_recording_kb: Math.max(0, num('s-min-kb', 0)),
+    recording_mode: $('s-recording-mode').value,
+    min_call_seconds: Math.max(0, num('s-min-call', 1)),
+    max_call_seconds: Math.max(0, num('s-max-call', 0)),
+    keep_encrypted_calls: $('s-keep-encrypted').checked,
     page_size: Math.round(num('s-page-size', 10)),
     stt_language: $('s-stt-language').value,
     stt_engine: $('s-stt-engine').value,
@@ -1016,6 +1032,7 @@ async function saveSettings(e) {
 }
 
 $('settings-form').addEventListener('submit', saveSettings);
+$('s-recording-mode').addEventListener('change', recordingModeFields);
 $('reload-settings-btn').addEventListener('click', loadSettings);
 $('webhook-test-btn').addEventListener('click', async () => {
   const out = $('webhook-result');

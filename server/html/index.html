@@ -195,8 +195,14 @@
             <label class="field wide"><span>Archive folder</span>
               <span class="joined"><input id="s-archive-dir" class="input" /><button id="browse-dir-btn" type="button" class="btn">Browse</button></span>
             </label>
-            <label class="field"><span>Split file at size (MB)</span><input id="s-file-size" class="input" type="number" min="0.1" step="0.1" /></label>
-            <label class="field"><span>Split file after (minutes, 0 = never)</span><input id="s-file-age" class="input" type="number" min="0" step="1" /></label>
+            <label class="field"><span>Recording</span>
+              <select id="s-recording-mode" class="input"><option value="slices">Time/size slices of each channel</option><option value="calls">One file per call (talkgroup, radio ID)</option></select>
+            </label>
+            <label class="field" data-calls-only><span>Discard calls shorter than (seconds)</span><input id="s-min-call" class="input" type="number" min="0" step="0.5" /></label>
+            <label class="field" data-calls-only><span>Split calls longer than (seconds, 0 = never)</span><input id="s-max-call" class="input" type="number" min="0" step="10" /></label>
+            <label class="toggle field-toggle" data-calls-only><input id="s-keep-encrypted" type="checkbox" /><span>Keep encrypted calls (off: they are deleted, only logged)</span></label>
+            <label class="field" data-slices-only><span>Split file at size (MB)</span><input id="s-file-size" class="input" type="number" min="0.1" step="0.1" /></label>
+            <label class="field" data-slices-only><span>Split file after (minutes, 0 = never)</span><input id="s-file-age" class="input" type="number" min="0" step="1" /></label>
             <label class="field"><span>Discard recordings smaller than (KB, 0 = keep all)</span><input id="s-min-kb" class="input" type="number" min="0" step="10" /></label>
             <label class="field"><span>Recordings per page</span><input id="s-page-size" class="input" type="number" min="5" max="200" step="1" /></label>
           </div>

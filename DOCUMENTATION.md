@@ -77,6 +77,12 @@ Initial boot states are derived from Environment Variables, which are then saved
 - **`archive_dir`**: The physical storage location for recordings.
 - **`file_size_limit_mb`**: Maximum WAV chunk size before the decoder is restarted and the file is rotated (default `5.0` MB).
 - **`file_max_age_minutes`**: Maximum age of a WAV chunk before it is rotated even if it is smaller than the size limit (default `15`, `0` disables).
+- **`recording_mode`**: `slices` (default) cuts each channel into files by size and age; `calls` writes one file
+  per call with its talkgroup, radio ID and flags. See [Per-call recording](#per-call-recording).
+- **`min_call_seconds`**: Call mode only. Calls shorter than this are deleted (default `1`).
+- **`max_call_seconds`**: Call mode only. Longer calls are split into parts of this length (default `0`, never).
+- **`keep_encrypted_calls`**: Call mode only. `false` deletes calls the decoder marks encrypted and only logs them
+  (default `true`).
 - **`stt_language`**: Language code of the recorded speech (default `hy`, Armenian).
 - **`stt_engine`**: `auto` (default), `ohanasr` or `whisper`. See *Speech-to-Text* below.
 - **`stt_mode`**: Whisper model tier — `budget` (small/CPU) or `performance` (large-v3/CUDA). Only used by the Whisper engine.
@@ -95,6 +101,34 @@ To provide a smooth user experience, changing SDR settings via the UI *does not*
 - `server/runner.py` runs a background tracking loop that monitors the `mtime` (last modified time) of `settings.json`.
 - If a modification is detected, `runner.py` parses the JSON. If radio parameters or `decoder_mode` changed, it cleanly kills the active `dsd-fme` binary and restarts it with the new arguments.
 - New recordings include the selected decoder token in the filename, for example `voice-436.3250M-dmr_inv-48K-...mp3`.
+
+### Per-call recording
+With `recording_mode` set to `calls`, each channel's dsd-fme runs with `-P` (a WAV per call and slot, 8 kHz) and
+`-J` (an event log line per finished call) into `runtime/calls/<channel>/` under `ROOT_DIR`, and keeps running;
+there is no size or age rotation. When dsd-fme closes a call it names the file after the call's system, talkgroup
+and source; the runner then reads the matching event log line (encryption, algorithm and key ID, emergency, group or
+private, slot, colour code / NAC / RAN, talker alias, GPS) and archives the call as
+`voice-<freq>-<mode>-8K-<start>-<end>-<talkgroup>_<source>.mp3` with its metadata next to it in
+`<file>.call.json`:
+
+```json
+{"frequency": "446.2250M", "decoder_mode": "dmr", "protocol": "DMR", "system_id": "DMR_CC_1",
+ "talkgroup": 9, "source": 2501234, "call_type": "group", "slot": 2, "encrypted": false, "algorithm": null,
+ "key_id": null, "emergency": false, "color_code": 1, "nac": null, "ran": null, "talkgroup_name": null,
+ "talker_alias": null, "gps": null, "start": 1797851175, "end": 1797851177, "duration": 1.5,
+ "event_matched": true}
+```
+
+- A call ends when the radio stops transmitting: dsd-fme loses sync and closes the file. With a channel squelch,
+  the gate's 1.5 s hang time gives the decoder the noise it needs to notice.
+- `start`/`end` are Unix times; `end` is when dsd-fme last saw the call, `start` is `end` minus the audio length.
+  Parts of a split call carry `part` and `parts`.
+- `event_matched` is `false` when no event line matched the file (for example a call still open when the decoder
+  was stopped); talkgroup and source are then what the file name holds, `0` when dsd-fme had none.
+- The `slot` is only known when dsd-fme wrote it: calls that end by loss of signal have none.
+- Live listening and the live transcript follow the call file being written. On a TDMA channel the two slots have
+  their own files; the one written last is heard.
+- Changing `recording_mode` restarts the decoders.
 
 ### Settings API Security
 Only explicitly allowed settings keys are accepted by `POST /api/settings`. Unknown keys are rejected with a server-side warning and not persisted. The allowlist is defined in `_ALLOWED_SETTINGS_KEYS` in `server.py`.

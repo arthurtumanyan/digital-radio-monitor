@@ -147,6 +147,11 @@ _DEFAULT_SETTINGS = {
     "channels": [],
     # Recordings smaller than this many KB are discarded after encoding (0 = keep everything).
     "min_recording_kb": 0,
+    # "slices": a file per time/size slice of a channel; "calls": a file per call with its talkgroup and radio ID.
+    "recording_mode": "slices",
+    "min_call_seconds": 1.0,      # call mode: shorter calls are deleted
+    "max_call_seconds": 0,        # call mode: longer calls are split into parts (0 = never)
+    "keep_encrypted_calls": True,  # call mode: False deletes calls the decoder marks encrypted
 }
 
 # ── Settings store (in-memory, mirrored to disk) ───────────────────────────────
@@ -196,8 +201,9 @@ _ALLOWED_SETTINGS_KEYS = {
     "device_index", "decoder_mode", "stt_mode", "stt_language", "stt_engine", "auto_transcribe",
     "live_transcribe",
     "emergency_keywords", "alert_webhook_url", "archive_dir", "file_size_limit_mb", "file_max_age_minutes",
-    "channels", "min_recording_kb",
+    "channels", "min_recording_kb", "recording_mode", "min_call_seconds", "max_call_seconds", "keep_encrypted_calls",
 }
+RECORDING_MODES = ("slices", "calls")
 
 def normalize_channels(channels: list) -> list:
     """Canonical stored form: only known keys; trim_hz omitted when 0 and enabled omitted when true."""
@@ -224,8 +230,9 @@ def update_settings(partial: dict):
     with _settings_lock:
         # Type-cast numeric fields
         int_fields = {"page_size", "ppm", "bandwidth", "squelch", "device_index"}
-        float_fields = {"gain", "file_size_limit_mb", "file_max_age_minutes", "min_recording_kb"}
-        bool_fields = {"auto_transcribe", "live_transcribe"}
+        float_fields = {"gain", "file_size_limit_mb", "file_max_age_minutes", "min_recording_kb",
+                        "min_call_seconds", "max_call_seconds"}
+        bool_fields = {"auto_transcribe", "live_transcribe", "keep_encrypted_calls"}
         for k, v in partial.items():
             if k not in _ALLOWED_SETTINGS_KEYS:
                 log.warning(f"Ignoring unknown settings key: {k!r}")
@@ -253,6 +260,12 @@ def update_settings(partial: dict):
                         log.warning(f"Rejected invalid channels setting: {e}")
             elif k == "emergency_keywords" and isinstance(v, list):
                 _settings[k] = [str(kw).strip() for kw in v if str(kw).strip()]
+            elif k == "recording_mode":
+                mode = str(v).strip().lower()
+                if mode in RECORDING_MODES:
+                    _settings[k] = mode
+                else:
+                    log.warning(f"Ignoring unknown recording mode: {mode!r}")
             elif k == "stt_engine":
                 engine = str(v).strip()
                 if engine == "auto" or engine in stt.ENGINE_NAMES:

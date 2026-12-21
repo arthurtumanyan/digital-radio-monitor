@@ -15,6 +15,10 @@
   "file_size_limit_mb": 5,
   "file_max_age_minutes": 15,
   "min_recording_kb": 100,
+  "recording_mode": "calls",
+  "min_call_seconds": 1,
+  "max_call_seconds": 0,
+  "keep_encrypted_calls": true,
   "channels": [
     {"frequency": "446.0000M", "decoder_mode": "dmr"},
     {"frequency": "446.0750M", "decoder_mode": "dmr"},
