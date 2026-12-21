@@ -109,6 +109,8 @@ for 30 days. Five wrong passwords from one address lock that address out for fiv
 comma-separated list of tokens for scripts and Prometheus (`Authorization: Bearer <token>`); set alone, it
 leaves no way to sign in from a browser. With either set, `/api/*`,
 `/metrics` and the audio files need a session or a token; the page itself, its scripts and `/health` stay open.
+Prometheus can scrape `/metrics` (channel health, calls, alerts, uploads; see
+[Prometheus metrics](DOCUMENTATION.md#prometheus-metrics)).
 Serve it over HTTPS (a reverse proxy) when it is reachable from outside your network, since the password and cookie
 otherwise travel in clear text.
 
@@ -162,7 +164,7 @@ CC BY-NC 4.0. See [Speech-to-Text](DOCUMENTATION.md#speech-to-text) for details.
 ```bash
 python3 -m pip install soundfile
 python3 -m unittest discover -s tests
-(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts test_uploads test_trunking test_retention test_stats test_access)
+(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts test_uploads test_trunking test_retention test_stats test_access test_metrics)
 ```
 
 `tests/replay_test.py` runs the whole multi-channel pipeline on a captured IQ file inside the image (see its header).

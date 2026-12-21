@@ -212,6 +212,15 @@ seconds and `occupancy`, the share of the period with recorded audio, per freque
 (24 counts by local hour of the start) and `by_day`. The Statistics page shows them; clicking a talkgroup lists its
 calls.
 
+### Prometheus metrics
+`GET /metrics` returns Prometheus text. Gauges: `drm_start_time_seconds`, `drm_capture_mode{mode}`, per channel
+(`frequency`, `decoder_mode` labels) `drm_channel_up`, `drm_channel_level_db`, `drm_channel_noise_db`,
+`drm_channel_squelch_open`, `drm_channel_realtime_ratio`, `drm_channel_dropped_chunks_total`, per trunked system
+`drm_trunk_up{system,protocol}`, and `drm_upload_queue`. Counters since the server started: `drm_recordings_total`,
+`drm_calls_total{system}` and `drm_call_seconds_total{system}` (`conventional` for channels), `drm_alerts_total{rule}`
+(`keyword` for emergency words in transcripts) and `drm_uploads_total{target,result}`. With login on, scrape it with
+one of the `API_TOKENS` (`authorization: {credentials: <token>}` in the Prometheus job).
+
 ### Uploads, MQTT and the call script
 Each finished call (call mode; time slices are never sent) goes to every enabled entry of `uploads` whose
 talkgroup filter it passes: `{"type": "rdioscanner|openmhz|broadcastify", "enabled", "url", "system", "api_key",

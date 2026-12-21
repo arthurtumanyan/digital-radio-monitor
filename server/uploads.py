@@ -201,6 +201,7 @@ class Uploader:
         self.log = log
         self.queue = deque(maxlen=500)
         self.results = deque(maxlen=50)
+        self.totals = {}                    # (target label, ok) -> finished uploads, for /metrics
         self.wake = threading.Event()
         self.lock = threading.Lock()
         threading.Thread(target=self._run, daemon=True).start()
@@ -218,6 +219,10 @@ class Uploader:
     def recent(self):
         with self.lock:
             return list(self.results), len(self.queue)
+
+    def counts(self):
+        with self.lock:
+            return dict(self.totals), len(self.queue)
 
     def _run(self):
         while True:
@@ -244,6 +249,7 @@ class Uploader:
                     self.log(f"Upload of {entry['file']} to {label} failed after {RETRIES} tries: {msg}")
                 with self.lock:
                     self.results.appendleft(entry)
+                    self.totals[(label, ok)] = self.totals.get((label, ok), 0) + 1
 
     def _retry(self, path, call, target, attempt):
         with self.lock:

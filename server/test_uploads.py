@@ -189,6 +189,7 @@ class SendTests(unittest.TestCase):
                 time.sleep(0.05)
         recent, queued = u.recent()
         self.assertEqual(([r["ok"] for r in recent], queued), ([True], 0))
+        self.assertEqual(u.counts(), ({("Rdio Scanner (1)", True): 1}, 0))   # retries count once, by their end
         self.assertEqual(len(s.requests), 2)
         self.assertTrue(any("try 2 of 3" in l for l in logs) and any(l.startswith("Uploaded") for l in logs))
 
@@ -313,6 +314,8 @@ class ServerHookTests(unittest.TestCase):
         server._settings.update(alert_rules=[], uploads=[uploads.clean_target(
             {"type": "rdioscanner", "url": svc.url, "system": "1", "api_key": "k"})],
             mqtt=mqtt.clean_config({"enabled": True, "host": "127.0.0.1", "port": broker.port, "topic": "drm"}))
+        calls_counted = lambda: server.counters.values.get(("drm_calls_total", (("system", "conventional"),)), 0)
+        calls_before = calls_counted()
         with mock.patch.dict(os.environ, {"CALL_SCRIPT": script}):
             server._on_recording(path)
             for _ in range(100):
@@ -326,6 +329,7 @@ class ServerHookTests(unittest.TestCase):
         self.assertEqual(body[2:2 + 8], b"drm/call")
         msg = json.loads(body[10:])
         self.assertEqual((msg["talkgroup"], msg["frequency"]), (9, "446.2250M"))
+        self.assertEqual(calls_counted() - calls_before, 1)
 
 
 if __name__ == "__main__":

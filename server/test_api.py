@@ -305,6 +305,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.getj("/api/stats?days=999")["days"], 90)
         self.assertEqual(self.raw("GET", "/api/stats?days=x", body=None), 400)
 
+    def test_metrics(self):
+        status, headers, body = self.get("/metrics")
+        text = body.decode()
+        self.assertTrue(headers["Content-Type"].startswith("text/plain; version=0.0.4"))
+        self.assertIn("# TYPE drm_start_time_seconds gauge", text)
+        self.assertIn("drm_upload_queue 0", text)
+        self.assertRegex(text, r'drm_capture_mode\{mode="[a-z]+"\} 1')
+
     def test_logs_api(self):
         self.assertIn("system", self.getj("/api/log_sources")["sources"])
         self.assertIsInstance(self.getj("/api/logs"), list)

@@ -44,6 +44,7 @@ import trunking
 import retention
 import stats
 import access
+import metrics
 from events import EventBus
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -417,6 +418,7 @@ def record_alert(file_url: str, text: str, keywords: list, rule: dict = None, ca
     }
     with _alerts_lock:
         _alerts.appendleft(alert)
+    counters.inc("drm_alerts_total", {"rule": rule["name"] if rule else "keyword"})
     bus.publish("alert", alert)
     mqtt_pub.send("alert", alert)
     if rule:
@@ -772,6 +774,8 @@ def _log_integration(msg: str):
 
 
 gate = access.Access()
+counters = metrics.Counters()
+STARTED = time.time()
 uploader = uploads.Uploader(lambda: get_setting("uploads", []) or [], _log_integration)
 mqtt_pub = mqtt.Publisher(lambda: get_setting("mqtt"), _log_integration)
 
@@ -796,7 +800,11 @@ def _on_recording(path):
     info = parse_filename(path)
     bus.publish("recording", info)
     threading.Thread(target=mongo_upsert, args=(info,), daemon=True).start()
+    counters.inc("drm_recordings_total")
     if info["call"]:
+        system = {"system": info["call"].get("system") or "conventional"}
+        counters.inc("drm_calls_total", system)
+        counters.inc("drm_call_seconds_total", system, info["call"].get("duration") or 0)
         for rule in alerts.rules_for_call(alert_rules(), info["call"]):
             record_alert(info["url"], call_summary(info["call"]), [], rule=rule, call=info["call"])
         uploader.submit(path, info["call"])
@@ -1096,6 +1104,14 @@ class Server(http.server.SimpleHTTPRequestHandler):
                                  "authenticated": gate.allowed(self.headers.get("Cookie"), self.headers.get("Authorization"))})
             elif p == "/health":
                 self._text(200, "OK")
+            elif p == "/metrics":
+                totals, queued = uploader.counts()
+                body = metrics.render(counters, status_snapshot(), totals, queued, STARTED).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             elif p == "/api/transcribe/status":
                 self._api_transcribe_status(qs)
             elif p == "/api/audio_files":
