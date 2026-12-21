@@ -298,6 +298,13 @@ class ApiTests(unittest.TestCase):
         st = self.getj("/api/status")
         self.assertEqual((st["conventional"], type(st["trunked"])), (False, list))
 
+    def test_stats(self):
+        d = self.getj("/api/stats?days=1")
+        self.assertEqual((d["days"], d["totals"]["recordings"]), (1, 4))
+        self.assertEqual(sum(c["recordings"] for c in d["channels"]), 4)
+        self.assertEqual(self.getj("/api/stats?days=999")["days"], 90)
+        self.assertEqual(self.raw("GET", "/api/stats?days=x", body=None), 400)
+
     def test_logs_api(self):
         self.assertIn("system", self.getj("/api/log_sources")["sources"])
         self.assertIsInstance(self.getj("/api/logs"), list)

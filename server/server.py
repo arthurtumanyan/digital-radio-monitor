@@ -42,6 +42,7 @@ import uploads
 import mqtt
 import trunking
 import retention
+import stats
 from events import EventBus
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -1087,6 +1088,8 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 self._api_lists_get(qs)
             elif p == "/api/talkgroups/export":
                 self._api_lists_export(qs)
+            elif p == "/api/stats":
+                self._api_stats(qs)
             elif p == "/api/uploads":
                 recent, queued = uploader.recent()
                 self._json(200, {"recent": recent, "queued": queued})
@@ -1382,6 +1385,34 @@ class Server(http.server.SimpleHTTPRequestHandler):
 
 
     # ── API: settings POST ────────────────────────────────────────────────────
+    # ── API: statistics ───────────────────────────────────────────────────────
+    _stats_cache = {}
+    _stats_lock = threading.Lock()
+
+    def _api_stats(self, qs):
+        """?days=1..90 (default 7). Recordings are picked by file time; results are cached for 60 s."""
+        try:
+            days = min(90, max(1, int(qs.get("days", ["7"])[0])))
+        except ValueError:
+            self._json(400, {"error": "days must be a number"}); return
+        cls = type(self)
+        with cls._stats_lock:
+            hit = cls._stats_cache.get(days)
+            if hit and time.time() - hit[0] < 60:
+                self._json(200, hit[1]); return
+            since = time.time() - days * 86400
+            items = []
+            for path in get_audio_files():           # newest first
+                try:
+                    if os.path.getmtime(path) < since:
+                        break
+                except OSError:
+                    continue
+                items.append(parse_filename(path))
+            data = stats.summarize(items, days)
+            cls._stats_cache[days] = (time.time(), data)
+        self._json(200, data)
+
     # ── API: talkgroup and radio ID lists ─────────────────────────────────────
     def _list_kind(self, value):
         if value not in talkgroups.KINDS:

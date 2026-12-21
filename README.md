@@ -59,6 +59,8 @@ A single page with no build step and no external assets (works offline on the lo
   configured in Settings and shown on the Monitor page.
 - **Uploads**: finished calls go to Rdio Scanner, OpenMHz and Broadcastify Calls (per-talkgroup allow and deny),
   to an MQTT broker together with alerts and status, and to a script of your own (`CALL_SCRIPT`).
+- **Statistics**: totals, busiest talkgroups and radios, channel occupancy, recordings by hour and by day, over
+  the last 24 hours to 90 days.
 - **Logs** with a per-source filter, and **Settings** for every option in `settings.json`.
 - Dark and light themes; installable as a PWA.
 
@@ -149,7 +151,7 @@ CC BY-NC 4.0. See [Speech-to-Text](DOCUMENTATION.md#speech-to-text) for details.
 ```bash
 python3 -m pip install soundfile
 python3 -m unittest discover -s tests
-(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts test_uploads test_trunking test_retention)
+(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts test_uploads test_trunking test_retention test_stats)
 ```
 
 `tests/replay_test.py` runs the whole multi-channel pipeline on a captured IQ file inside the image (see its header).

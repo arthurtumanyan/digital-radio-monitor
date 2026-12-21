@@ -105,7 +105,7 @@ function playOrToggle(f) {
 }
 
 // ── Router ──────────────────────────────────────────────────────────────
-const VIEWS = ['monitor', 'recordings', 'talkgroups', 'logs', 'settings'];
+const VIEWS = ['monitor', 'recordings', 'talkgroups', 'stats', 'logs', 'settings'];
 
 function route() {
   const v = (location.hash.match(/^#\/(\w+)/) || [])[1];
@@ -114,6 +114,7 @@ function route() {
   document.querySelectorAll('.rail a').forEach((a) => a.classList.toggle('active', a.dataset.view === state.view));
   if (state.view === 'recordings') loadRecordings();
   if (state.view === 'talkgroups') loadLists();
+  if (state.view === 'stats') loadStats();
   if (state.view === 'logs') pollLogs();
   if (state.view === 'settings') loadSettings();
   syncBand();
@@ -1029,6 +1030,47 @@ $('tg-import').addEventListener('click', async () => {
 $('tg-record-unknown').addEventListener('change', async (e) => {
   try { await postJSON('/api/settings', { record_unknown_talkgroups: e.target.checked }); } catch (err) { toast('Not saved: ' + err.message, 'bad'); }
 });
+
+// ── Statistics ──────────────────────────────────────────────────────────
+function hours(seconds) {
+  return seconds >= 3600 ? `${(seconds / 3600).toFixed(1)} h` : seconds >= 60 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds)} s`;
+}
+
+function bars(rows, label, value, text, onclick) {
+  const max = Math.max(1, ...rows.map(value));
+  if (!rows.length) return [el('p', { class: 'muted small', text: 'Nothing in this period.' })];
+  return rows.map((r) => el('div', { class: `st-bar ${onclick ? 'clickable' : ''}`, title: label(r), onclick: onclick ? () => onclick(r) : null },
+    el('span', { class: 'st-name', text: label(r) }),
+    el('span', { class: 'st-track' }, el('span', { class: 'st-fill', style: `width: ${(100 * value(r) / max).toFixed(1)}%` })),
+    el('span', { class: 'muted mono', text: text(r) })));
+}
+
+async function loadStats() {
+  try {
+    const d = await api('/api/stats?days=' + $('st-days').value);
+    const t = d.totals;
+    const tile = (n, label) => el('div', { class: 'st-tile' }, el('strong', { text: String(n) }), el('span', { class: 'muted small', text: label }));
+    $('st-tiles').replaceChildren(tile(t.recordings || 0, 'recordings'), tile(t.calls || 0, 'calls with a talkgroup'),
+      tile(hours(t.seconds || 0), 'of audio'), tile(t.encrypted || 0, 'encrypted calls'),
+      tile(t.radio_emergencies || 0, 'radio emergencies'), tile(t.keyword_alerts || 0, 'emergency keyword matches'));
+    const named = (id, alias) => (alias ? `${id} ${alias}` : String(id));
+    $('st-tgs').replaceChildren(...bars(d.talkgroups, (r) => 'TG ' + named(r.talkgroup, r.alias), (r) => r.calls,
+      (r) => `${r.calls} · ${hours(r.seconds)}`, (r) => {
+        state.talkgroup = String(r.talkgroup); $('flt-talkgroup').value = state.talkgroup; state.page = 1; location.hash = '#/recordings';
+      }));
+    $('st-srcs').replaceChildren(...bars(d.sources, (r) => 'ID ' + named(r.source, r.alias), (r) => r.calls, (r) => `${r.calls} · ${hours(r.seconds)}`));
+    $('st-chans').replaceChildren(...bars(d.channels, (r) => r.channel, (r) => r.seconds, (r) => `${r.occupancy}% · ${r.recordings}`));
+    const maxH = Math.max(1, ...d.by_hour);
+    $('st-hours').replaceChildren(...d.by_hour.map((n, h) => el('div', { class: 'st-col', title: `${h}:00 · ${n}`, style: `height: ${(100 * n / maxH).toFixed(1)}%` })));
+    if (!$('st-hours').nextElementSibling) {
+      $('st-hours').after(el('div', { class: 'st-axis' }, ...Array.from({ length: 24 }, (_, h) => el('span', { text: h % 3 ? '' : String(h) }))));
+    }
+    $('st-days-bars').replaceChildren(...bars(d.by_day, (r) => r.day, (r) => r.recordings, (r) => String(r.recordings)));
+  } catch (e) {
+    $('st-tiles').replaceChildren(el('p', { class: 'empty', text: 'Could not load statistics: ' + e.message }));
+  }
+}
+$('st-days').addEventListener('change', loadStats);
 
 // ── Alerts ──────────────────────────────────────────────────────────────
 function renderAlerts() {

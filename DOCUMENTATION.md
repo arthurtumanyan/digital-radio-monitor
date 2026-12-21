@@ -204,6 +204,14 @@ can retune it:
   `trunked`; live listening uses the label `trunk:<name>`.
 - Every switch was checked against the pinned dsd-fme build, but following a real system has to be tried on air.
 
+### Statistics
+`GET /api/stats?days=1..90` (default 7, cached for 60 s) summarises the recordings whose files are from the period:
+`totals` (`recordings`, `calls` with a talkgroup, `seconds` of audio, `encrypted`, `radio_emergencies`,
+`keyword_alerts`), the 20 busiest `talkgroups` and `sources` (calls, seconds, current names), `channels` (recordings,
+seconds and `occupancy`, the share of the period with recorded audio, per frequency or trunked system), `by_hour`
+(24 counts by local hour of the start) and `by_day`. The Statistics page shows them; clicking a talkgroup lists its
+calls.
+
 ### Uploads, MQTT and the call script
 Each finished call (call mode; time slices are never sent) goes to every enabled entry of `uploads` whose
 talkgroup filter it passes: `{"type": "rdioscanner|openmhz|broadcastify", "enabled", "url", "system", "api_key",
