@@ -1188,6 +1188,72 @@ function readRules() {
   }));
 }
 
+// Upload targets and MQTT (Settings, Uploads and MQTT).
+const UPLOAD_TYPES = [['rdioscanner', 'Rdio Scanner'], ['openmhz', 'OpenMHz'], ['broadcastify', 'Broadcastify Calls']];
+
+function addUploadRow(t = {}) {
+  const list = (v) => (v || []).join(', ');
+  const field = (cls, label, value, props = {}) => el('label', { class: 'field' }, el('span', { text: label }),
+    el('input', { class: `input ${cls}`, value: value || '', ...props }));
+  const row = el('div', { class: 'rule-row' },
+    el('label', { class: 'field' }, el('span', { text: 'Service' }),
+      el('select', { class: 'input u-type' }, UPLOAD_TYPES.map(([v, label]) => el('option', { value: v, text: label })))),
+    field('u-url', 'Server URL', t.url, { placeholder: 'empty = the service default' }),
+    field('u-system', 'System ID (OpenMHz: short name)', t.system),
+    field('u-key', 'API key', t.api_key, { type: 'password', autocomplete: 'new-password' }),
+    field('u-allow', 'Allow talkgroups', list(t.allow), { placeholder: 'all' }),
+    field('u-deny', 'Deny talkgroups', list(t.deny)),
+    el('div', { class: 'rule-flags' },
+      el('label', { class: 'toggle' }, el('input', { type: 'checkbox', class: 'u-on', checked: t.enabled !== false }), el('span', { text: 'On' })),
+      el('button', { type: 'button', class: 'btn', text: 'Remove', onclick: () => row.remove() })));
+  row.querySelector('.u-type').value = t.type || 'rdioscanner';
+  if (t.id) row.dataset.id = t.id;
+  row.addEventListener('change', () => row.classList.toggle('off', !row.querySelector('.u-on').checked));
+  row.classList.toggle('off', t.enabled === false);
+  $('upload-rows').append(row);
+  return row;
+}
+
+function readUploads() {
+  const split = (row, cls) => row.querySelector(cls).value.split(',').map((x) => x.trim()).filter(Boolean);
+  return [...$('upload-rows').children].map((row) => ({
+    id: row.dataset.id || undefined,
+    type: row.querySelector('.u-type').value,
+    url: row.querySelector('.u-url').value.trim(),
+    system: row.querySelector('.u-system').value.trim(),
+    api_key: row.querySelector('.u-key').value.trim(),
+    allow: split(row, '.u-allow'),
+    deny: split(row, '.u-deny'),
+    enabled: row.querySelector('.u-on').checked,
+  }));
+}
+
+function fillMqtt(m = {}) {
+  $('mq-on').checked = !!m.enabled;
+  $('mq-host').value = m.host || '';
+  $('mq-port').value = m.port || 1883;
+  $('mq-topic').value = m.topic || '';
+  $('mq-user').value = m.username || '';
+  $('mq-pass').value = m.password || '';
+}
+
+function readMqtt() {
+  return { enabled: $('mq-on').checked, host: $('mq-host').value.trim(), port: parseInt($('mq-port').value, 10) || 1883,
+    topic: $('mq-topic').value.trim(), username: $('mq-user').value.trim(), password: $('mq-pass').value };
+}
+
+async function loadUploadLog() {
+  try {
+    const d = await api('/api/uploads');
+    const items = d.recent.map((r) => el('li', { class: `feed-item ${r.ok ? 'feed-stt' : 'feed-alert'}` },
+      el('span', { class: 'feed-time', text: shortTime(r.time) }),
+      el('div', { class: 'feed-body' }, el('strong', { text: `${r.ok ? 'Sent' : 'Failed'}: TG ${r.talkgroup} to ${r.target}` }),
+        el('span', { class: 'muted', text: r.ok ? r.file : r.message }))));
+    if (d.queued) items.unshift(el('li', { class: 'feed-empty muted', text: `${d.queued} waiting to be sent.` }));
+    $('upload-log').replaceChildren(...(items.length ? items : [el('li', { class: 'feed-empty muted', text: 'Nothing uploaded since the server started.' })]));
+  } catch { /* keep */ }
+}
+
 function readChannels() {
   const out = [], errs = [], seen = new Set(), hzs = [];
   for (const row of document.querySelectorAll('.ch-row')) {
@@ -1292,6 +1358,10 @@ async function loadSettings() {
     $('stt-note').textContent = s.ai_available === false ? 'Speech to text is not available on ARM builds.' : '';
     $('s-keywords').value = (s.emergency_keywords || []).join('\n');
     $('s-webhook').value = s.alert_webhook_url || '';
+    $('upload-rows').replaceChildren();
+    (s.uploads || []).forEach((t) => addUploadRow(t));
+    fillMqtt(s.mqtt);
+    loadUploadLog();
     $('rule-rows').replaceChildren();
     (s.alert_rules || []).forEach((r) => addRuleRow(r));
     $('channel-rows').replaceChildren();
@@ -1360,6 +1430,8 @@ async function saveSettings(e) {
     emergency_keywords: $('s-keywords').value.split('\n').map((s) => s.trim()).filter(Boolean),
     alert_webhook_url: $('s-webhook').value.trim(),
     alert_rules: readRules(),
+    uploads: readUploads(),
+    mqtt: readMqtt(),
     channels: ch.channels,
   };
   try {
@@ -1374,6 +1446,7 @@ async function saveSettings(e) {
 
 $('settings-form').addEventListener('submit', saveSettings);
 $('s-recording-mode').addEventListener('change', recordingModeFields);
+$('add-upload-btn').addEventListener('click', () => addUploadRow().querySelector('.u-system').focus());
 $('add-rule-btn').addEventListener('click', () => addRuleRow().querySelector('.r-name').focus());
 $('reload-settings-btn').addEventListener('click', loadSettings);
 $('webhook-test-btn').addEventListener('click', async () => {

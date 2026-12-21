@@ -10,6 +10,7 @@ import ipaddress
 import queue
 import select
 import socket
+import subprocess
 import signal
 import threading
 import json
@@ -36,6 +37,8 @@ import stt
 import events
 import talkgroups
 import alerts
+import uploads
+import mqtt
 from events import EventBus
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -160,6 +163,9 @@ _DEFAULT_SETTINGS = {
     "record_unknown_talkgroups": True,  # call mode: False keeps only talkgroups listed in talkgroups.json
     # Alert rules by talkgroup, radio ID, tag, radio emergency, encryption and transcript words (see alerts.py).
     "alert_rules": [],
+    # Call uploads (Rdio Scanner, OpenMHz, Broadcastify Calls) and MQTT; see uploads.py and mqtt.py.
+    "uploads": [],
+    "mqtt": {"enabled": False, "host": "", "port": 1883, "topic": "digital-radio-monitor", "username": "", "password": ""},
 }
 
 # ── Settings store (in-memory, mirrored to disk) ───────────────────────────────
@@ -210,7 +216,7 @@ _ALLOWED_SETTINGS_KEYS = {
     "live_transcribe",
     "emergency_keywords", "alert_webhook_url", "archive_dir", "file_size_limit_mb", "file_max_age_minutes",
     "channels", "min_recording_kb", "recording_mode", "min_call_seconds", "max_call_seconds", "keep_encrypted_calls",
-    "record_unknown_talkgroups", "alert_rules",
+    "record_unknown_talkgroups", "alert_rules", "uploads", "mqtt",
 }
 RECORDING_MODES = ("slices", "calls")
 
@@ -233,6 +239,26 @@ def normalize_channels(channels: list) -> list:
             item["squelch_db"] = sq
         out.append(item)
     return out
+
+def clean_uploads(value) -> list:
+    """Validated upload targets; a masked key keeps the stored key of the target with the same id."""
+    if not isinstance(value, list):
+        raise uploads.TargetError("uploads must be a list")
+    previous = {t.get("id"): t for t in _settings.get("uploads", []) or [] if isinstance(t, dict)}
+    return [uploads.clean_target(t, previous) for t in value]
+
+
+def public_settings() -> dict:
+    """Settings as the API shows them: API keys and the MQTT password are masked."""
+    with _settings_lock:
+        snap = dict(_settings)
+    snap["uploads"] = uploads.masked(snap.get("uploads"))
+    m = dict(snap.get("mqtt") or {})
+    if m.get("password"):
+        m["password"] = uploads.MASK
+    snap["mqtt"] = m
+    return snap
+
 
 def update_settings(partial: dict):
     """Merge partial dict into settings and persist. Unknown keys are rejected."""
@@ -269,6 +295,16 @@ def update_settings(partial: dict):
                         log.warning(f"Rejected invalid channels setting: {e}")
             elif k == "emergency_keywords" and isinstance(v, list):
                 _settings[k] = [str(kw).strip() for kw in v if str(kw).strip()]
+            elif k == "uploads":
+                try:
+                    _settings[k] = clean_uploads(v)
+                except uploads.TargetError as e:
+                    log.warning(f"Rejected upload targets: {e}")
+            elif k == "mqtt":
+                try:
+                    _settings[k] = mqtt.clean_config(v, _settings.get("mqtt"), uploads.MASK)
+                except ValueError as e:
+                    log.warning(f"Rejected MQTT settings: {e}")
             elif k == "alert_rules":
                 if isinstance(v, list):
                     try:
@@ -357,6 +393,7 @@ def record_alert(file_url: str, text: str, keywords: list, rule: dict = None, ca
     with _alerts_lock:
         _alerts.appendleft(alert)
     bus.publish("alert", alert)
+    mqtt_pub.send("alert", alert)
     if rule:
         log.warning(f"Alert rule '{rule['name']}' matched {file_url}" + (f": {keywords}" if keywords else ""))
         if rule["webhook"]:
@@ -642,6 +679,11 @@ def _status_broadcaster():
     while True:
         time.sleep(0.5)
         tick += 1
+        if tick % 60 == 0:                               # every 30 s, retained, for MQTT dashboards
+            try:
+                mqtt_pub.send("status", status_snapshot(), retain=True)
+            except Exception as e:
+                log.error(f"MQTT status failed: {e}")
         if not bus.has_subscribers():
             continue
         try:
@@ -653,6 +695,33 @@ def _status_broadcaster():
             log.error(f"Status broadcast failed: {e}")
 
 
+def _log_integration(msg: str):
+    """Upload and MQTT messages go to the server log and the Logs page."""
+    log.info(msg)
+    if process_runner:
+        process_runner.log_queue.append(f"[upload] {msg}")
+
+
+uploader = uploads.Uploader(lambda: get_setting("uploads", []) or [], _log_integration)
+mqtt_pub = mqtt.Publisher(lambda: get_setting("mqtt"), _log_integration)
+
+
+def run_call_script(path: str):
+    """CALL_SCRIPT (environment only, never set from the web UI): run after each finished call with the recording
+    and its .call.json as arguments, like trunk-recorder's uploadScript."""
+    script = os.environ.get("CALL_SCRIPT", "").strip()
+    if not script:
+        return
+    def run():
+        try:
+            r = subprocess.run([script, path, path + ".call.json"], capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                _log_integration(f"CALL_SCRIPT exited {r.returncode} for {os.path.basename(path)}: {r.stderr.strip()[:300]}")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            _log_integration(f"CALL_SCRIPT failed for {os.path.basename(path)}: {e}")
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _on_recording(path):
     info = parse_filename(path)
     bus.publish("recording", info)
@@ -660,6 +729,9 @@ def _on_recording(path):
     if info["call"]:
         for rule in alerts.rules_for_call(alert_rules(), info["call"]):
             record_alert(info["url"], call_summary(info["call"]), [], rule=rule, call=info["call"])
+        uploader.submit(path, info["call"])
+        mqtt_pub.send("call", {"file": info["url"], "frequency": info["frequency"], **info["call"]})
+        run_call_script(path)
 
 # ── Live transcription ────────────────────────────────────────────────────────
 _live_texts: deque = deque(maxlen=50)
@@ -948,6 +1020,9 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 self._api_lists_get(qs)
             elif p == "/api/talkgroups/export":
                 self._api_lists_export(qs)
+            elif p == "/api/uploads":
+                recent, queued = uploader.recent()
+                self._json(200, {"recent": recent, "queued": queued})
             elif p == "/api/live/transcripts":
                 with _live_texts_lock:
                     items = list(_live_texts)
@@ -1224,8 +1299,7 @@ class Server(http.server.SimpleHTTPRequestHandler):
 
     # ── API: settings GET ─────────────────────────────────────────────────────
     def _api_settings_get(self):
-        with _settings_lock:
-            snap = dict(_settings)
+        snap = public_settings()
         snap["ai_available"] = AI_AVAILABLE
         self._json(200, snap)
 
@@ -1344,11 +1418,17 @@ class Server(http.server.SimpleHTTPRequestHandler):
                     alerts.clean_rule(r)
             except alerts.RuleError as e:
                 self._json(400, {"ok": False, "error": f"Invalid alert rules: {e}"}); return
+        try:
+            with _settings_lock:
+                if "uploads" in body:
+                    clean_uploads(body["uploads"])
+                if "mqtt" in body:
+                    mqtt.clean_config(body["mqtt"], _settings.get("mqtt"), uploads.MASK)
+        except ValueError as e:
+            self._json(400, {"ok": False, "error": str(e)}); return
         update_settings(body)
-        with _settings_lock:
-            snap = dict(_settings)
         log.info(f"Settings updated: {list(body.keys())}")
-        self._json(200, {"ok": True, "settings": snap})
+        self._json(200, {"ok": True, "settings": public_settings()})
 
     # ── Static / audio / HTML ─────────────────────────────────────────────────
     def _audio(self, path):

@@ -296,6 +296,25 @@
           <button id="add-rule-btn" type="button" class="btn">Add rule</button>
         </div>
 
+        <div class="card">
+          <div class="card-head"><h2>Uploads and MQTT</h2></div>
+          <p class="muted small">Finished calls (one file per call) are sent to each service below whose talkgroup filter they pass. Allow and deny take talkgroups or patterns such as 9* (comma separated); empty allow means every talkgroup. OpenMHz and Broadcastify get an M4A copy. API keys and the MQTT password are not shown again once saved.</p>
+          <div id="upload-rows" class="rule-rows"></div>
+          <button id="add-upload-btn" type="button" class="btn">Add upload target</button>
+          <h3 class="sub-head">MQTT</h3>
+          <p class="muted small">Publishes &lt;topic&gt;/call for every call, &lt;topic&gt;/alert for every alert and &lt;topic&gt;/status (retained) every 30 seconds, as JSON.</p>
+          <div class="grid">
+            <label class="toggle field-toggle"><input id="mq-on" type="checkbox" /><span>Publish to an MQTT broker</span></label>
+            <label class="field"><span>Broker host</span><input id="mq-host" class="input" placeholder="broker.lan" /></label>
+            <label class="field"><span>Port</span><input id="mq-port" class="input" type="number" min="1" max="65535" placeholder="1883" /></label>
+            <label class="field"><span>Topic prefix</span><input id="mq-topic" class="input" placeholder="digital-radio-monitor" /></label>
+            <label class="field"><span>User name</span><input id="mq-user" class="input" autocomplete="off" /></label>
+            <label class="field"><span>Password</span><input id="mq-pass" class="input" type="password" autocomplete="new-password" /></label>
+          </div>
+          <h3 class="sub-head">Recent uploads</h3>
+          <ol id="upload-log" class="feed"><li class="feed-empty muted">Nothing uploaded since the server started.</li></ol>
+        </div>
+
         <div class="save-bar">
           <span id="settings-msg" class="settings-msg" role="status"></span>
           <button id="reload-settings-btn" type="button" class="btn">Discard changes</button>

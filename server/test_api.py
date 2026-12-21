@@ -265,6 +265,23 @@ class ApiTests(unittest.TestCase):
         call = self.getj("/api/audio_files?talkgroup=9")["files"][0]["call"]
         self.assertEqual((call["talkgroup_alias"], call["talkgroup_tag"], call["source_alias"]), ("Fire Dispatch", "F", "Engine 5"))
 
+    def test_upload_and_mqtt_settings_hide_secrets(self):
+        self.addCleanup(self.post, {"uploads": [], "mqtt": {"enabled": False, "host": ""}})
+        code, r = self.post({"uploads": [{"type": "rdioscanner", "url": "http://rdio.lan", "system": "1", "api_key": "s3cret"}],
+                             "mqtt": {"enabled": True, "host": "broker.lan", "password": "pw"}})
+        self.assertEqual(code, 200)
+        shown = self.getj("/api/settings")
+        self.assertEqual((shown["uploads"][0]["api_key"], shown["mqtt"]["password"]), ("********", "********"))
+        self.assertEqual(r["settings"]["uploads"][0]["api_key"], "********")
+        self.assertEqual((self.saved()["uploads"][0]["api_key"], self.saved()["mqtt"]["password"]), ("s3cret", "pw"))
+        code, _ = self.post({"uploads": shown["uploads"], "mqtt": shown["mqtt"]})      # saving the page back keeps them
+        self.assertEqual((code, self.saved()["uploads"][0]["api_key"], self.saved()["mqtt"]["password"]), (200, "s3cret", "pw"))
+        code, r = self.post({"uploads": [{"type": "openmhz", "system": "x"}]})
+        self.assertEqual(code, 400)
+        self.assertIn("API key", r["error"])
+        self.assertEqual(self.post({"mqtt": {"enabled": True, "host": ""}})[0], 400)
+        self.assertEqual(self.getj("/api/uploads"), {"recent": [], "queued": 0})
+
     def test_logs_api(self):
         self.assertIn("system", self.getj("/api/log_sources")["sources"])
         self.assertIsInstance(self.getj("/api/logs"), list)

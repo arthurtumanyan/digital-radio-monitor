@@ -89,6 +89,7 @@ Initial boot states are derived from Environment Variables, which are then saved
 - **`record_unknown_talkgroups`**: Call mode only. `false` records only talkgroups in the talkgroup list
   (default `true`). See [Talkgroups and radio IDs](#talkgroups-and-radio-ids).
 - **`alert_rules`**: List of alert rules, see [Alert rules](#alert-rules).
+- **`uploads`**, **`mqtt`**: Where finished calls go, see [Uploads, MQTT and the call script](#uploads-mqtt-and-the-call-script).
 - **`stt_language`**: Language code of the recorded speech (default `hy`, Armenian).
 - **`stt_engine`**: `auto` (default), `ohanasr` or `whisper`. See *Speech-to-Text* below.
 - **`stt_mode`**: Whisper model tier — `budget` (small/CPU) or `performance` (large-v3/CUDA). Only used by the Whisper engine.
@@ -168,6 +169,27 @@ rule with no condition is refused (HTTP 400). Each alert goes to the alert list 
 `{"event": "rule", "rule", "file", "text", "keywords", "timestamp", "tone", "call"}` (`text` is the transcript for
 rules with words, a one-line call summary otherwise). In the browser, alert sounds and desktop notifications are
 switched on per browser in the Alerts panel; the rule's tone is played.
+
+### Uploads, MQTT and the call script
+Each finished call (call mode; time slices are never sent) goes to every enabled entry of `uploads` whose
+talkgroup filter it passes: `{"type": "rdioscanner|openmhz|broadcastify", "enabled", "url", "system", "api_key",
+"allow": [patterns], "deny": [patterns]}`. Patterns are talkgroups or shell-style globs (`9*`); an empty `allow`
+means every talkgroup. One background worker sends them with up to 3 tries (10 s, then 20 s apart); results are at
+`GET /api/uploads` (`{recent, queued}`) and in the log.
+
+| Service | Request | Fields |
+|---------|---------|--------|
+| Rdio Scanner | `POST <url>/api/call-upload` | `key, system, talkgroup, dateTime (RFC 3339), frequency (Hz), source, sources, talkgroupLabel, talkgroupTag, talkgroupGroup, audio, audioName, audioType` (the archived MP3) |
+| OpenMHz | `POST <url>/<system>/upload` (default url `https://api.openmhz.com`) | `api_key, talkgroup_num, freq, start_time, stop_time, call_length, emergency, error_count, spike_count, source_list, patch_list, call` (M4A) |
+| Broadcastify Calls | `POST <url>` (default `https://api.broadcastify.com/call-upload`), then `PUT` the audio to the URL it answers | `apiKey, systemId, tg, src, srcId_alias, freq (MHz), ts, callDuration, enc=m4a` |
+
+`mqtt` (`{"enabled", "host", "port", "topic", "username", "password"}`) publishes JSON with QoS 0: `<topic>/call` for
+every call (its metadata, `file` and `frequency`), `<topic>/alert` for every alert and `<topic>/status` (retained)
+every 30 s. API keys and the MQTT password are stored in `settings.json` but `GET /api/settings` shows them as
+`********`; sending that value back keeps the stored one.
+
+`CALL_SCRIPT` (environment variable only, never settable from the web UI) names a program run after each finished
+call with two arguments: the recording and its `.call.json`. A non-zero exit is logged.
 
 ### Settings API Security
 Only explicitly allowed settings keys are accepted by `POST /api/settings`. Unknown keys are rejected with a server-side warning and not persisted. The allowlist is defined in `_ALLOWED_SETTINGS_KEYS` in `server.py`.
@@ -280,6 +302,7 @@ If running via Docker, provide these in your `docker run --env` arguments:
 * `HF_TOKEN`: Hugging Face read token, used only by `scripts/fetch-stt-model.sh`.
 * `DECODER_MODE`: Boot fallback for the digital voice decoder mode if `settings.json` is missing.
 * `FREQ`, `GAIN`, `INDEX`, `PPM`: Boot fallback defaults for the RTL-SDR if `settings.json` is missing.
+* `CALL_SCRIPT`: Program run after each finished call (call mode) with the recording and its `.call.json`.
 * `TZ`: Container timezone (default `UTC`). It also names the dated archive folders; with Docker Compose set it in a `.env` file next to the compose file.
 
 ## Dependency Versions
