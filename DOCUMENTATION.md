@@ -99,13 +99,13 @@ Initial boot states are derived from Environment Variables, which are then saved
 - **`stt_engine`**: `auto` (default), `ohanasr` or `whisper`. See *Speech-to-Text* below.
 - **`stt_mode`**: Whisper model tier — `budget` (small/CPU) or `performance` (large-v3/CUDA). Only used by the Whisper engine.
 - **`auto_transcribe`**: Boolean. When `true`, new recordings are transcribed automatically in the background.
-- **`live_transcribe`**: Boolean, default `false`. Transcribes what the recording channels hear while they record (see [Live transcript](#live-transcript)). Always `false` on ARM.
+- **`live_transcribe`**: Boolean, default `false`. Transcribes what the recording channels hear while they record (see [Live transcript](#live-transcript)). Always `false` on 32-bit ARM.
 - **`emergency_keywords`**: List of strings. Transcriptions containing any keyword are flagged as emergencies.
 - **`alert_webhook_url`**: Optional HTTP(S) endpoint. When a recording's transcript contains an emergency keyword, a
   JSON object is POSTed to it in the background: `{"event": "recording", "file", "text", "keywords", "timestamp"}`.
   Delivery and failures are logged. **Send test** in Settings (`POST /api/alerts/test`, optional `{"url": ...}` to try
   an unsaved URL) posts `{"event": "test", ...}` and returns `{ok, status, error}`. Alerts come from transcripts, so
-  without speech-to-text (ARM) no alert is ever sent.
+  without speech-to-text (32-bit ARM) no alert is ever sent.
 
 ### The Live Restart Engine
 To provide a smooth user experience, changing SDR settings via the UI *does not* require restarting the Docker container or the Web Server.
@@ -298,7 +298,8 @@ If no engine loads, transcription requests return HTTP 501 and the reason is log
 - **`performance` mode**: Uses the `large-v3` float16 CUDA model on high-end hardware, falling back to CPU int8
   and then to `small` if loading fails.
 
-Speech-to-text is disabled on ARM (Raspberry Pi); the system then runs in audio-archive-only mode.
+On 64-bit ARM (Raspberry Pi with a 64-bit OS) Whisper is installed and OhanASR is not, so every language, Armenian
+included, uses Whisper. Speech-to-text is disabled on 32-bit ARM; the system then runs in audio-archive-only mode.
 
 The engine is loaded under a double-checked lock (`_stt_lock`) so only one thread loads model weights. Changing
 `stt_language`, `stt_engine` or `stt_mode` drops the loaded engine; the next transcription loads the new one.
@@ -324,7 +325,7 @@ taps and the band spectrum are extra `csdr` chains fed from the same `rtl_sdr` f
 ends when the capture it hangs on stops or restarts (for example after a settings change).
 
 ### Live transcript
-With `live_transcribe` on (default off, forced off on ARM), every recording channel's voice is followed as above
+With `live_transcribe` on (default off, forced off on 32-bit ARM), every recording channel's voice is followed as above
 and cut into utterances: speech ends after 0.8 s of quiet or of no audio (dsd-fme writes nothing between calls),
 is cut at 25 s during long calls, and is skipped when it holds less than 0.6 s of speech. Each utterance is
 transcribed with the configured engine; live utterances take the engine before recordings that are waiting, but a

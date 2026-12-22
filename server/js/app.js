@@ -1491,7 +1491,7 @@ async function loadSettings() {
     $('s-auto-transcribe').disabled = s.ai_available === false;
     $('s-live-transcribe').checked = !!s.live_transcribe;
     $('s-live-transcribe').disabled = s.ai_available === false;
-    $('stt-note').textContent = s.ai_available === false ? 'Speech to text is not available on ARM builds.' : '';
+    $('stt-note').textContent = s.ai_available === false ? 'Speech to text is not available on 32-bit ARM builds.' : '';
     $('s-keywords').value = (s.emergency_keywords || []).join('\n');
     $('s-webhook').value = s.alert_webhook_url || '';
     $('trunk-rows').replaceChildren();

@@ -26,7 +26,8 @@ from datetime import datetime, timezone
 
 # ── Architecture detection ─────────────────────────────────────────────────────
 _MACHINE = platform.machine().lower()
-AI_AVAILABLE = not (_MACHINE.startswith("arm") or _MACHINE == "aarch64")
+# faster-whisper's CTranslate2 and onnxruntime have 64-bit ARM (aarch64) builds but none for 32-bit ARM.
+AI_AVAILABLE = not _MACHINE.startswith("arm")
 
 # Local Imports
 from runner import DSDRunner, DECODER_MODES
@@ -205,7 +206,7 @@ def _load_settings():
     except Exception as e:
         log.error(f"Could not load settings: {e} — using defaults")
         _settings = dict(_DEFAULT_SETTINGS)
-    # On ARM, always override auto_transcribe regardless of what was saved on disk
+    # On 32-bit ARM, always override auto_transcribe regardless of what was saved on disk
     if not AI_AVAILABLE:
         _settings["auto_transcribe"] = False
         _settings["live_transcribe"] = False
@@ -1804,7 +1805,7 @@ def _handle_sigterm(signum, frame):
 if __name__ == "__main__":
     _load_settings()
     if not AI_AVAILABLE:
-        log.warning(f"ARM architecture detected ({platform.machine()}) — AI/STT support disabled. System running in audio-archive-only mode.")
+        log.warning(f"32-bit ARM detected ({platform.machine()}) — AI/STT support disabled. System running in audio-archive-only mode.")
     IP   = os.environ.get("IP_ADDRESS", "0.0.0.0")
     PORT = int(os.environ.get("PORT", 80))
 

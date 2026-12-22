@@ -53,12 +53,16 @@ RUN pip3 install python-magic pymongo
 
 # ── STT engine: faster-whisper ────────────────────────────────────────────────
 # Mode controlled at runtime via STT_MODE env var:
-#   budget      → small model, CPU int8      (x86_64)
+#   budget      → small model, CPU int8      (x86_64, aarch64)
 #   performance → large-v3-turbo-armenian, CUDA float16 (NVIDIA GPU)
-# Disabled on ARM architectures (armv7l, aarch64 / Raspberry Pi) due to installation issues
+# On aarch64 (Raspberry Pi with a 64-bit OS) PyAV < 12 has no wheel, so faster-whisper takes the newer PyAV wheel,
+# which brings its own FFmpeg. Disabled on 32-bit ARM (armv7l): CTranslate2 and onnxruntime have no builds for it.
 RUN ARCH=$(uname -m); \
-    if echo "$ARCH" | grep -qE '^(arm|aarch64)'; then \
-        echo "ARM architecture detected ($ARCH) - skipping faster-whisper installation"; \
+    if echo "$ARCH" | grep -qE '^arm'; then \
+        echo "32-bit ARM detected ($ARCH) - skipping faster-whisper installation"; \
+    elif [ "$ARCH" = aarch64 ]; then \
+        pip3 install faster-whisper && \
+        python3 -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8')"; \
     else \
         pip3 install "Cython<3" "av<12" && \
         pip3 install faster-whisper && \
@@ -69,7 +73,7 @@ RUN ARCH=$(uname -m); \
 # Its Python dependencies are installed only when scripts/fetch-stt-model.sh hy
 # has written requirements-ohanasr.txt; requirements.txt is listed so the COPY
 # still has a source when that file is absent. The model is mounted at runtime
-# (see docker-compose.yml), not baked into the image. Skipped on ARM, like Whisper.
+# (see docker-compose.yml), not baked into the image. Skipped on ARM: its float32 weights need about 9 GB.
 COPY requirements.txt requirements-ohanasr.tx[t] /tmp/stt/
 RUN ARCH=$(uname -m); \
     if [ -f /tmp/stt/requirements-ohanasr.txt ] && ! echo "$ARCH" | grep -qE '^(arm|aarch64)'; then \
