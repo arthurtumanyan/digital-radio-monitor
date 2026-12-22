@@ -20,7 +20,8 @@ def with_enabled(flags):
 root = tempfile.mkdtemp(prefix="replay-")
 sf = os.path.join(root, "settings.json")
 cfg = json.load(open("/settings.json"))
-cfg.update(archive_dir=os.path.join(root, "voices"), file_max_age_minutes=0.5, gain=0)
+# The scenarios check time-slice rotation, so the settings file's recording_mode (calls or slices) is not used.
+cfg.update(archive_dir=os.path.join(root, "voices"), file_max_age_minutes=0.5, gain=0, recording_mode="slices")
 
 
 def write(channels):
