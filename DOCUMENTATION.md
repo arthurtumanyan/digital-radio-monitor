@@ -193,7 +193,9 @@ can retune it:
   needed), `nxdn48` (`-fi`), `nxdn96` (`-fn`), `edacs` (`-fh`), `edacs_ea` (`-fH`). NXDN and EDACS need a channel map;
   for DMR it is recommended (Tier III: logical channel numbers from the log, control channel first as `999`;
   Capacity Plus and XPT: LSN).
-- `device`: RTL-SDR index or its numeric serial. No two enabled systems may share one, nor share the conventional
+- `device`: RTL-SDR index or its serial (text serials such as a KerberosSDR's `KRB3LPDA` are looked up among the
+  connected dongles; `device_index` takes a serial the same way). Use the same form everywhere for one dongle, since
+  the checks compare them as written. No two enabled systems may share one, nor share the conventional
   channels' `device_index` while `conventional_enabled` is on (HTTP 400). Set `conventional_enabled` to `false` to give
   every dongle to systems.
 - The talkgroup list is passed as `-G` (`B` for talkgroups not recorded, which dsd-fme also does not follow); with

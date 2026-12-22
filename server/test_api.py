@@ -292,6 +292,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn("conventional channels", r["error"])
         self.assertEqual(self.post({"device_index": 1})[0], 400)                       # moving conventional onto it
+        self.addCleanup(self.post, {"device_index": 0})
+        self.assertEqual(self.post({"device_index": "a b"})[0], 400)                   # neither index nor serial
+        self.assertEqual(self.post({"device_index": "KRB3LPDA"})[0], 200)              # a dongle's text serial
+        self.assertEqual(self.saved()["device_index"], "KRB3LPDA")
+        self.assertEqual(self.post({"device_index": 0})[0], 200)
         code, _ = self.post({"conventional_enabled": False, "trunked_systems": [dict(t3, device="0")]})
         self.assertEqual(code, 200)
         self.assertEqual(self.post({"conventional_enabled": True})[0], 400)            # would collide again

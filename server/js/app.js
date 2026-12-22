@@ -1526,8 +1526,14 @@ async function loadDevices(current) {
   try {
     const devs = await api('/api/sdr/devices');
     sel.replaceChildren();
-    for (const d of devs) sel.append(el('option', { value: String(d.index), text: `${d.index}: ${d.name}` }));
-    if (!devs.some((d) => d.index === current)) sel.append(el('option', { value: String(current), text: `Device ${current} (not found)` }));
+    // An index or a serial is stored as chosen; a serial keeps pointing at the same dongle when USB order changes.
+    for (const d of devs) {
+      sel.append(el('option', { value: String(d.index), text: `${d.index}: ${d.name}${d.serial ? ` (SN ${d.serial})` : ''}` }));
+      if (d.serial) sel.append(el('option', { value: d.serial, text: `SN ${d.serial}: ${d.name}` }));
+    }
+    if (!devs.some((d) => String(d.index) === String(current) || d.serial === String(current))) {
+      sel.append(el('option', { value: String(current), text: `Device ${current} (not found)` }));
+    }
     sel.value = String(current);
     $('sdr-warning').hidden = devs.length > 0;
   } catch {
@@ -1550,7 +1556,7 @@ async function saveSettings(e) {
     squelch: Math.round(num('s-squelch', 0)),
     bandwidth: parseInt($('s-bandwidth').value, 10),
     decoder_mode: $('s-decoder-mode').value,
-    device_index: parseInt($('s-device-index').value, 10) || 0,
+    device_index: /^\d+$/.test($('s-device-index').value) ? parseInt($('s-device-index').value, 10) : $('s-device-index').value,
     archive_dir: $('s-archive-dir').value.trim(),
     file_size_limit_mb: num('s-file-size', 5),
     file_max_age_minutes: Math.max(0, num('s-file-age', 15)),

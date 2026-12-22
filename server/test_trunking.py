@@ -9,6 +9,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 
 import talkgroups
 import trunking
@@ -26,13 +27,27 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(s["channel_map"][1], {"channel": 36, "frequency": "455.75625M"})
         p25 = trunking.clean_system({"name": "P25", "protocol": "p25", "device": "00000002", "frequency": "851.0125M"})
         self.assertEqual(p25["channel_map"], [])
-        for bad in ({**T3, "name": "a,b"}, {**T3, "protocol": "smartnet"}, {**T3, "device": "x"},
+        for bad in ({**T3, "name": "a,b"}, {**T3, "protocol": "smartnet"}, {**T3, "device": "a b"}, {**T3, "device": "x" * 33},
                     {"name": "N", "protocol": "nxdn48", "frequency": "440M"},              # needs a map
                     {"name": "S", "mode": "scan", "frequency": "440M"},                     # scan needs frequencies
                     {**T3, "frequency": "2.4G"}, {**T3, "bandwidth": 10}, {**T3, "gain": "x"},
                     {**T3, "channel_map": [{"channel": "a", "frequency": "440M"}]}):
             with self.assertRaises(trunking.TrunkError, msg=str(bad)):
                 trunking.clean_system(bad)
+
+    def test_serials(self):
+        k = trunking.clean_system({**T3, "device": "KRB3LPDA"})
+        self.assertEqual(k["device"], "KRB3LPDA")
+        devs = [{"index": 0, "name": "Generic RTL2832U OEM", "serial": "00000001"},
+                {"index": 3, "name": "Generic RTL2832U OEM", "serial": "KRB3LPDA"}]
+        with mock.patch.object(trunking.rtl, "list_devices", return_value=devs):
+            self.assertTrue(trunking.rtl_input(k).startswith("rtl:3:456.31875M:"))       # dsd-fme takes the index
+            self.assertTrue(trunking.rtl_input(trunking.clean_system(T3)).startswith("rtl:1:"))
+        with mock.patch.object(trunking.rtl, "list_devices", return_value=devs[:1]):
+            with self.assertRaises(LookupError):
+                trunking.rtl_input(k)
+        with self.assertRaises(trunking.TrunkError):                                     # same dongle twice
+            trunking.clean_systems([k, {**T3, "name": "Other", "device": "KRB3LPDA"}])
 
     def test_devices_and_names(self):
         other = {**T3, "name": "Other", "device": "2"}

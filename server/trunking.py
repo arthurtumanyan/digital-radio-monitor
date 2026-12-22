@@ -7,6 +7,7 @@ frequencies and stops on a frame sync, a scanner for conventional channels that 
 is {"name", "enabled", "mode": "trunk|scan", "protocol", "device", "frequency", "gain", "ppm", "bandwidth",
 "squelch", "hangtime", "private_calls", "data_calls", "channel_map": [{"channel", "frequency"}]}."""
 import re
+import rtl
 
 from channelizer import canonical_freq
 
@@ -49,9 +50,10 @@ def clean_system(raw):
     proto = str(raw.get("protocol", "dmr")).strip().lower()
     if proto not in PROTOCOLS:
         raise TrunkError(f"{name}: unknown protocol {proto!r} (one of {', '.join(PROTOCOLS)})")
-    device = str(raw.get("device", "0")).strip()
-    if not device.isdigit():
-        raise TrunkError(f"{name}: the device is an RTL-SDR index (0, 1, ...) or its numeric serial")
+    try:
+        device = str(rtl.clean_device(raw.get("device", "0")))
+    except ValueError as e:
+        raise TrunkError(f"{name}: {e}") from None
     cmap = []
     for row in raw.get("channel_map") or []:
         try:
@@ -113,9 +115,10 @@ def clean_systems(value, conventional_device=None):
 
 
 def rtl_input(s):
-    """dsd-fme input string rtl:dev:freq:gain:ppm:bw:sq (gain 0 = automatic)."""
+    """dsd-fme input string rtl:dev:freq:gain:ppm:bw:sq (gain 0 = automatic). LookupError when the system's dongle,
+    given by a serial dsd-fme cannot take, is not connected."""
     gain = f"{s['gain']:g}"
-    return f"rtl:{s['device']}:{s['frequency']}:{gain}:{s['ppm']}:{s['bandwidth']}:{s['squelch']}"
+    return f"rtl:{rtl.dsd_device(s['device'])}:{s['frequency']}:{gain}:{s['ppm']}:{s['bandwidth']}:{s['squelch']}"
 
 
 def channel_map_csv(s):

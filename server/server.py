@@ -41,6 +41,7 @@ import alerts
 import uploads
 import mqtt
 import trunking
+import rtl
 import retention
 import stats
 import access
@@ -141,7 +142,7 @@ _DEFAULT_SETTINGS = {
     "ppm":         int(os.environ.get("PPM",   0)),
     "bandwidth":   int(os.environ.get("BANDWIDTH", 12)),
     "squelch":     int(os.environ.get("SQUELCH_RMS", 0)),
-    "device_index": int(os.environ.get("INDEX", 0)),
+    "device_index": rtl.clean_device(os.environ.get("INDEX", 0)),
     "decoder_mode": os.environ.get("DECODER_MODE", "auto"),
     # STT
     "stt_mode":    os.environ.get("STT_MODE", "budget"),  # budget | performance (Whisper only)
@@ -284,7 +285,7 @@ def update_settings(partial: dict):
     """Merge partial dict into settings and persist. Unknown keys are rejected."""
     with _settings_lock:
         # Type-cast numeric fields
-        int_fields = {"page_size", "ppm", "bandwidth", "squelch", "device_index"}
+        int_fields = {"page_size", "ppm", "bandwidth", "squelch"}
         float_fields = {"gain", "file_size_limit_mb", "file_max_age_minutes", "min_recording_kb",
                         "min_call_seconds", "max_call_seconds", "retention_days", "retention_max_gb"}
         bool_fields = {"auto_transcribe", "live_transcribe", "keep_encrypted_calls", "record_unknown_talkgroups",
@@ -305,6 +306,8 @@ def update_settings(partial: dict):
                     pass
             elif k in bool_fields:
                 _settings[k] = bool(v)
+            elif k == "device_index":
+                _settings[k] = rtl.clean_device(v)     # checked in the POST handler; an index or a serial
             elif k == "channels":
                 if v in ([], None):
                     _settings[k] = []
@@ -1588,6 +1591,8 @@ class Server(http.server.SimpleHTTPRequestHandler):
                     clean_uploads(body["uploads"])
                 if "mqtt" in body:
                     mqtt.clean_config(body["mqtt"], _settings.get("mqtt"), uploads.MASK)
+                if "device_index" in body:
+                    rtl.clean_device(body["device_index"])
                 if "trunked_systems" in body or "device_index" in body or "conventional_enabled" in body:
                     merged = {**_settings, **body}
                     trunking.clean_systems(merged.get("trunked_systems") or [], conventional_device(merged))

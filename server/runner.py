@@ -12,6 +12,7 @@ import shutil
 import calls
 import talkgroups
 import trunking
+import rtl
 from channelizer import (
     ChannelFeed, SdrSource, PlanError, plan_channels, missing_binaries, AUDIO_RATE, channel_enabled,
 )
@@ -293,33 +294,11 @@ class DSDRunner:
         return proc
 
     def _discover_devices(self):
-        """Discovers SDR devices using rtl_test via subprocess."""
-        devices = []
-        output = ""
-        try:
-            # Run without -t so it immediately lists devices before entering test mode.
-            # The 3-second timeout is expected; we capture whatever was printed before kill.
-            result = subprocess.run(
-                ['rtl_test'], capture_output=True, text=True, timeout=3
-            )
-            output = result.stdout + result.stderr
-        except subprocess.TimeoutExpired as te:
-            # rtl_test runs until killed — timeout is normal; collect partial output.
-            out = te.stdout or ""
-            err = te.stderr or ""
-            if isinstance(out, bytes): out = out.decode("utf-8", errors="replace")
-            if isinstance(err, bytes): err = err.decode("utf-8", errors="replace")
-            output = out + err
-        except FileNotFoundError:
-            self.log_queue.append("[warning] rtl_test not found in PATH. Unable to scan devices.")
-        except Exception as e:
-            self.log_queue.append(f"[error] Failed to discover SDR devices: {e}")
-
-        for line in output.split('\n'):
-            match = re.search(r'^\s*(\d+):\s+(.+)$', line)
-            if match:
-                devices.append({"index": int(match.group(1)), "name": match.group(2).strip()})
-
+        """Connected RTL-SDR dongles with their serials, read through librtlsdr. Unlike running rtl_test, this
+        does not open device 0, which another program (readsb, a second decoder) may be using."""
+        devices = rtl.list_devices()
+        if not devices:
+            self.log_queue.append("[warning] No RTL-SDR found (or librtlsdr is missing).")
         self.devices = devices
         return devices
 
@@ -353,7 +332,12 @@ class DSDRunner:
                 gain = settings.get("gain", 42)
                 ppm = settings.get("ppm", 0)
                 bw = settings.get("bandwidth", 12)
-                idx = settings.get("device_index", 0)
+                try:
+                    idx = rtl.dsd_device(settings.get("device_index", 0))
+                except (LookupError, ValueError) as e:
+                    self.log_queue.append(f"[system] {e}; trying again in 30 s")
+                    time.sleep(30)
+                    continue
                 sq = settings.get("squelch", 0)
                 mode_settings = settings
                 if fallback and fallback.get("decoder_mode"):
@@ -684,8 +668,16 @@ class DSDRunner:
         self.log_queue.append(f"[{name}] Starting {decoder['label']} on RTL-SDR {sysdef['device']}, {sysdef['frequency']}")
         keep_going = lambda: not stop_ev.is_set() and not self.kill_flag
         while keep_going():
+            try:
+                rtl_input = trunking.rtl_input(sysdef)
+            except LookupError as e:
+                self._trunk_status[name]["running"] = False
+                self.log_queue.append(f"[{name}] {e}; trying again in 30 s")
+                stop_ev.wait(30)
+                self._trunk_status[name]["running"] = True
+                continue
             if self._record_calls(f"trunk:{name}", sysdef["frequency"], decoder, sysdef["protocol"],
-                                  trunking.rtl_input(sysdef), keep_going, system=name) == "crashed":
+                                  rtl_input, keep_going, system=name) == "crashed":
                 self._trunk_status[name]["running"] = False
                 stop_ev.wait(10)
                 self._trunk_status[name]["running"] = True
