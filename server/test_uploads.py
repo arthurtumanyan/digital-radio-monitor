@@ -105,6 +105,7 @@ class TargetTests(unittest.TestCase):
                          [446225000, 144150, 433920000, 0, 0])
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required")
 class SendTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -290,6 +291,7 @@ class MqttTests(unittest.TestCase):
         self.assertEqual(len(logs), 1)                                   # one log line per run of failures
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required")
 class ServerHookTests(unittest.TestCase):
     """In-process: a finished call goes to the uploader, MQTT and CALL_SCRIPT."""
 
