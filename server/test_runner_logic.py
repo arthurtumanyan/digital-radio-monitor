@@ -23,6 +23,19 @@ def make_runner(channels, **extra):
     return DSDRunner(sf, tmp), tmp, sf
 
 
+class WatchdogTests(unittest.TestCase):
+    def test_behind(self):
+        many = runner_mod.STALL_DROPS_PER_MIN + 1
+        lag, stuck = DSDRunner._behind({}, {"a": 8000, "b": 5000}, {"a": 0, "b": 0}, warm=False)
+        self.assertEqual((lag, stuck), ({"a": 0, "b": 0}, []))                        # start-up drops are ignored
+        lag, stuck = DSDRunner._behind(lag, {"a": 8000 + many, "b": 5010}, {"a": 8000, "b": 5000}, warm=True)
+        self.assertEqual((lag, stuck), ({"a": 1, "b": 0}, []))
+        lag2, stuck = DSDRunner._behind(lag, {"a": 8000 + 2 * many, "b": 5020}, {"a": 8000 + many, "b": 5010}, warm=True)
+        self.assertEqual(stuck, ["a"])                                                 # two minutes in a row
+        lag3, stuck = DSDRunner._behind(lag, {"a": 8000 + many + 5, "b": 5020}, {"a": 8000 + many, "b": 5010}, warm=True)
+        self.assertEqual((lag3["a"], stuck), (0, []))                                  # it caught up
+
+
 class RunnerLogicTests(unittest.TestCase):
     def setUp(self):
         self._sleep = time.sleep

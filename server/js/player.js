@@ -47,6 +47,7 @@ export class Player {
     a.addEventListener('pause', () => this._syncPlay());
     a.addEventListener('ended', () => {
       this._syncPlay();
+      if (this.hooks.onEnded?.()) return;            // the scanner plays its next call
       if (this.$('.pl-autonext').checked) this.hooks.onNext();
     });
     a.addEventListener('loadedmetadata', () => {
@@ -425,6 +426,10 @@ function estimateRange(samples) {
 export function describe(f) {
   const parts = [];
   if (f.modulation) parts.push(f.modulation.toUpperCase());
+  if (f.call && f.call.talkgroup != null) {
+    const c = f.call;
+    parts.push(`TG ${c.talkgroup}${c.talkgroup_alias ? ' ' + c.talkgroup_alias : ''} from ${c.source_alias || c.source}`);
+  }
   if (f.start) parts.push(new Date(f.start).toLocaleString());
   const d = recordingSeconds(f);
   if (d) parts.push(formatTime(d));

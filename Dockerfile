@@ -38,8 +38,11 @@ RUN cd /tmp && \
     cd /tmp && rm -rf mbe dsd mbelib-* dsd-fme-* patches
 
 # ── csdr (ha7ilm) — wideband channelizer for multi-channel capture ────────────
+# csdr's Makefile picks 32-bit ARM NEON flags (-mfpu=neon, -march=armv7-a) on any non-x86 CPU; 64-bit ARM
+# (Raspberry Pi 4/5 on a 64-bit OS) needs them replaced with the portable part.
 RUN cd /tmp && git clone https://github.com/ha7ilm/csdr && cd csdr && \
-    (make -j$(nproc) || (sed -i 's/-mfpu=neon-vfpv4//; s/-mfloat-abi=hard//' Makefile && make -j$(nproc))) && \
+    if [ "$(uname -m)" = aarch64 ]; then make -j$(nproc) PARAMS_NEON="-funsafe-math-optimizations -Wformat=0"; \
+    else make -j$(nproc); fi && \
     make install && ldconfig && cd /tmp && rm -rf csdr
 
 # ── Python server dependencies ─────────────────────────────────────────────────

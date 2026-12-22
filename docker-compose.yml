@@ -19,6 +19,8 @@ services:
       - OHANASR_DIR=/models/ohanasr-v0.1
       - TERM=dumb
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+      - ACCESS_PASSWORD=${ACCESS_PASSWORD:-}
+      - API_TOKENS=${API_TOKENS:-}
       - TZ=${TZ:-UTC}
     depends_on:
       - mongo

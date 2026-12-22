@@ -30,7 +30,8 @@ A single page with no build step and no external assets (works offline on the lo
 
 - **Monitor**: one card per channel with its capture state, stream health and last recording, plus a live activity
   feed of new recordings, transcripts and emergency alerts. Updates arrive over server-sent events (`/api/events`).
-- **Recordings**: frequency chips, full-text search (`/` focuses it), a filter for recordings
+- **Recordings**: frequency chips, full-text search (`/` focuses it), talkgroup and radio ID filters, encrypted and
+  radio-emergency filters (one file per call; clicking a call's talkgroup or radio ID tag filters on it), a filter for recordings
   whose transcript contains an emergency keyword (disabled where no speech-to-text is available) and paging. Clicking
   a recording plays it; the selected one is highlighted and its button pauses and resumes it.
 - **Player**: docked at the bottom; waveform and spectrogram drawn from the recording, click to seek, scroll to zoom,
@@ -46,6 +47,20 @@ A single page with no build step and no external assets (works offline on the lo
   cut into utterances and transcribed as it is said; lines with emergency keywords are marked at once. It uses the
   same engine as the recordings and goes before recordings waiting to be transcribed. Off by default because it
   keeps the CPU busy; not available on ARM.
+- **Talkgroups**: names, tags and categories for talkgroups and radio IDs, which talkgroups are recorded, CSV
+  import (dsd-fme `group.csv`, trunk-recorder, RadioReference, unit tags) and export.
+- **Scanner** (Monitor): plays new recordings one after another as they arrive, like a scanner: hold one
+  talkgroup, avoid talkgroups, limit to one channel, skip and replay the last call. Settings are kept per browser.
+- **Alerts**: emergency keywords plus alert rules by talkgroup, radio ID, talkgroup tag or category, the radio's
+  emergency flag, encryption and words in the transcript, each with its own tone; alerts go to the Alerts panel,
+  the webhook, and (switched on per browser) sounds and desktop notifications.
+- **Trunked systems and scan lists**: further RTL-SDRs, each following a DMR Tier III / Capacity Plus / Connect
+  Plus / XPT, P25, NXDN or EDACS system through dsd-fme's own trunking, or scanning a list of conventional channels;
+  configured in Settings and shown on the Monitor page.
+- **Uploads**: finished calls go to Rdio Scanner, OpenMHz and Broadcastify Calls (per-talkgroup allow and deny),
+  to an MQTT broker together with alerts and status, and to a script of your own (`CALL_SCRIPT`).
+- **Statistics**: totals, busiest talkgroups and radios, channel occupancy, recordings by hour and by day, over
+  the last 24 hours to 90 days.
 - **Logs** with a per-source filter, and **Settings** for every option in `settings.json`.
 - Dark and light themes; installable as a PWA.
 
@@ -64,9 +79,17 @@ the same as in single-channel mode.
   disabled the SDR is not started.
 - **Failover**: an invalid list, or missing `csdr`/`rtl_sdr`, falls back to single-channel recording on the first
   channel.
+- **Watchdog**: a channel that keeps dropping IQ (over 1000 chunks a minute for two minutes, after the first two
+  minutes) restarts the capture; the log names the channel.
 - **Per channel**: decoder mode, fine tune (Hz), **bandwidth** (8/12/16/24 kHz channel filter, default 12) and **squelch** (dB, empty = off). Squelch gates what is
   sent to the decoder (0.5 s pre-roll, 1.5 s hang), saves CPU on quiet channels, and changes apply without a restart. The
   live level, noise floor and gate state are shown on each channel card and under each channel row in Settings.
+- **One file per call**: with *Recording* set to *One file per call* (Settings, Recording files), every call is a
+  recording of its own with its talkgroup, radio ID, slot, encryption and emergency flags in `<file>.call.json`
+  (see [Per-call recording](DOCUMENTATION.md#per-call-recording)). Short calls can be dropped, long ones split, and
+  encrypted ones deleted.
+- **Retention**: recordings older than N days, or the oldest beyond a size limit, are deleted (Settings,
+  Recording files).
 - **Small recordings**: `min_recording_kb` (Settings, Recording files) deletes encoded recordings smaller than N KB before
   they are indexed (0 = keep everything). Idle repeaters otherwise leave a 0.1-2 s file at every rotation.
 - **Mobile / PWA**: `manifest.webmanifest` and `sw.js` make the UI installable on HTTPS or localhost; the service
@@ -78,7 +101,20 @@ The server answers only requests addressed to an IP address, `localhost` or a na
 (comma-separated, e.g. `ALLOWED_HOSTS=pi.lan,radio.example` in a `.env` file next to the compose file); other names get
 HTTP 421. This stops DNS rebinding: a web page pointing its own name at this server's address could otherwise read and
 change everything here through a visitor's browser. POST requests must also be JSON, and requests from another site's
-page (foreign `Origin`) are refused. There is no login: anyone who can reach the server directly can use it.
+page (foreign `Origin`) are refused.
+
+## Password and API tokens
+
+Without `ACCESS_PASSWORD` there is no login: anyone who can reach the server can use it. Set it (in the `.env` file
+next to the compose file) to make the web UI ask for that password; a session cookie then keeps the browser signed in
+for 30 days. Five wrong passwords from one address lock that address out for five minutes. `API_TOKENS` is a
+comma-separated list of tokens for scripts and Prometheus (`Authorization: Bearer <token>`); set alone, it
+leaves no way to sign in from a browser. With either set, `/api/*`,
+`/metrics` and the audio files need a session or a token; the page itself, its scripts and `/health` stay open.
+Prometheus can scrape `/metrics` (channel health, calls, alerts, uploads; see
+[Prometheus metrics](DOCUMENTATION.md#prometheus-metrics)).
+Serve it over HTTPS (a reverse proxy) when it is reachable from outside your network, since the password and cookie
+otherwise travel in clear text.
 
 ## Pipe buffers (fs.pipe-user-pages-soft)
 
@@ -130,7 +166,7 @@ CC BY-NC 4.0. See [Speech-to-Text](DOCUMENTATION.md#speech-to-text) for details.
 ```bash
 python3 -m pip install soundfile
 python3 -m unittest discover -s tests
-(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt)
+(cd server && python3 -m unittest test_channelizer test_logbuffer test_events test_live test_live_stt test_calls test_talkgroups test_alerts test_uploads test_trunking test_retention test_stats test_access test_metrics test_rtl)
 ```
 
 `tests/replay_test.py` runs the whole multi-channel pipeline on a captured IQ file inside the image (see its header).

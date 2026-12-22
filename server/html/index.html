@@ -24,6 +24,8 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M3 12h3l3-8 4 16 3-8h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="7.5" cy="7.5" r="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 17l6-5-6-5M12 19h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -34,6 +36,7 @@
     <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z" fill="currentColor"/></symbol>
     <symbol id="i-next" viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z" fill="currentColor"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   </svg>
 
@@ -56,12 +59,15 @@
         <svg><use href="#i-bell"/></svg><span id="alert-count" class="badge" hidden>0</span>
       </button>
       <button id="theme-btn" class="icon-btn" type="button" aria-label="Switch light or dark theme"><svg><use href="#i-theme"/></svg></button>
+      <button id="logout-btn" class="icon-btn" type="button" aria-label="Sign out" hidden><svg><use href="#i-logout"/></svg></button>
     </div>
   </header>
 
   <nav class="rail" aria-label="Sections">
     <a href="#/monitor" data-view="monitor"><svg><use href="#i-monitor"/></svg><span>Monitor</span></a>
     <a href="#/recordings" data-view="recordings"><svg><use href="#i-list"/></svg><span>Recordings</span></a>
+    <a href="#/talkgroups" data-view="talkgroups"><svg><use href="#i-tag"/></svg><span>Talkgroups</span></a>
+    <a href="#/stats" data-view="stats"><svg><use href="#i-chart"/></svg><span>Statistics</span></a>
     <a href="#/logs" data-view="logs"><svg><use href="#i-terminal"/></svg><span>Logs</span></a>
     <a href="#/settings" data-view="settings"><svg><use href="#i-gear"/></svg><span>Settings</span></a>
   </nav>
@@ -76,6 +82,10 @@
         </div>
       </div>
       <div id="channel-grid" class="channel-grid"></div>
+      <div id="trunk-card" class="card" hidden>
+        <div class="card-head"><h2>Trunked systems and scan lists</h2><span class="muted small">Each on its own RTL-SDR</span></div>
+        <div id="trunk-list" class="trunk-list"></div>
+      </div>
       <div id="band-card" class="card band-card" hidden>
         <div class="card-head">
           <div><h2>Band</h2><span id="band-info" class="muted small mono"></span></div>
@@ -91,6 +101,18 @@
         <p class="muted small band-note">Click a recording channel to hear its decoded voice, or anywhere else to listen to it as analog FM. Recording goes on either way.</p>
       </div>
       <div class="mon-columns">
+        <div id="scanner-card" class="card">
+          <div class="card-head"><h2>Scanner</h2><label class="toggle"><input id="sc-on" type="checkbox" /><span>Play new calls as they come in</span></label></div>
+          <p class="sc-now"><span id="sc-now" class="muted">Nothing played yet.</span> <span id="sc-queue" class="muted small"></span></p>
+          <div class="sc-actions">
+            <button id="sc-skip" type="button" class="btn" title="Play the next call in the queue">Skip</button>
+            <button id="sc-replay" type="button" class="btn" title="Play the last call again">Replay last</button>
+            <button id="sc-hold" type="button" class="btn" title="Play only the talkgroup of the call playing now">Hold talkgroup</button>
+            <button id="sc-avoid" type="button" class="btn" title="Never play the talkgroup of the call playing now">Avoid talkgroup</button>
+            <select id="sc-channel" class="input" aria-label="Channel to play"><option value="">All channels</option></select>
+          </div>
+          <div id="sc-filters" class="chips"></div>
+        </div>
         <div id="listen-card" class="card" hidden>
           <div class="card-head"><h2>Listening</h2><span class="muted small">Live audio while the recorder keeps running</span></div>
           <div id="listen-list" class="listen-list"></div>
@@ -114,6 +136,10 @@
           <p id="rec-count" class="muted"></p>
         </div>
         <div class="page-actions">
+          <input id="flt-talkgroup" class="input flt-id" type="search" inputmode="numeric" placeholder="Talkgroup" aria-label="Filter by talkgroup" title="Show only calls to this talkgroup (one file per call)" />
+          <input id="flt-source" class="input flt-id" type="search" inputmode="numeric" placeholder="Radio ID" aria-label="Filter by radio ID" title="Show only calls from this radio ID (one file per call)" />
+          <label class="toggle" title="Show only calls the decoder marked encrypted"><input id="flt-encrypted" type="checkbox" /><span>Encrypted</span></label>
+          <label class="toggle" title="Show only calls with the radio's emergency flag"><input id="flt-call-emergency" type="checkbox" /><span>Radio emergency</span></label>
           <label class="toggle" id="flt-emergency-label" title="Show only recordings whose transcript contains one of the emergency keywords (Settings, Alerts)"><input id="flt-emergency" type="checkbox" /><span>Only with emergency keywords</span></label>
         </div>
       </div>
@@ -123,6 +149,62 @@
     </section>
 
     <!-- Logs -->
+    <section id="view-talkgroups" class="view" hidden>
+      <div class="page-head">
+        <div><h1>Talkgroups</h1><p class="muted">Names for talkgroups and radio IDs, and which talkgroups are recorded (one file per call)</p></div>
+        <div class="page-actions">
+          <select id="tg-kind" class="input" aria-label="List"><option value="talkgroups">Talkgroups</option><option value="radio_ids">Radio IDs</option></select>
+          <input id="tg-search" class="input" type="search" placeholder="Search ID, name, tag" aria-label="Search the list" />
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2 id="tg-title">Talkgroups</h2><span id="tg-count" class="muted small"></span></div>
+        <form id="tg-add" class="tg-add">
+          <input id="tg-new-id" class="input mono" placeholder="ID" aria-label="ID" required />
+          <input id="tg-new-name" class="input" placeholder="Name" aria-label="Name" />
+          <input id="tg-new-tag" class="input" placeholder="Tag" aria-label="Tag" />
+          <input id="tg-new-category" class="input" placeholder="Category" aria-label="Category" data-tg-only />
+          <button class="btn primary" type="submit">Add</button>
+        </form>
+        <div class="tg-wrap">
+          <table class="tg-table">
+            <thead><tr><th>ID</th><th>Name</th><th>Tag</th><th data-tg-only>Category</th><th data-tg-only>Record</th><th></th></tr></thead>
+            <tbody id="tg-rows"></tbody>
+          </table>
+        </div>
+        <p id="tg-more" class="muted small" hidden></p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Import and export</h2></div>
+        <p class="muted small">CSV from dsd-fme (group.csv), trunk-recorder or RadioReference for talkgroups; trunk-recorder unit tags (ID,name) for radio IDs. Export writes trunk-recorder's format. Talkgroups marked B in dsd-fme, or with priority -1, are not recorded.</p>
+        <div class="tg-io">
+          <input id="tg-file" type="file" accept=".csv,text/csv,text/plain" aria-label="CSV file" />
+          <label class="toggle"><input id="tg-replace" type="checkbox" /><span>Replace the whole list</span></label>
+          <button id="tg-import" class="btn" type="button">Import</button>
+          <a id="tg-export" class="btn" href="/api/talkgroups/export?kind=talkgroups" download>Export CSV</a>
+          <span id="tg-msg" class="muted small"></span>
+        </div>
+        <label class="toggle field-toggle" data-tg-only><input id="tg-record-unknown" type="checkbox" /><span>Record talkgroups that are not in the list</span></label>
+      </div>
+    </section>
+
+    <section id="view-stats" class="view" hidden>
+      <div class="page-head">
+        <div><h1>Statistics</h1><p class="muted">What was recorded, from the archive</p></div>
+        <div class="page-actions">
+          <select id="st-days" class="input" aria-label="Period"><option value="1">Last 24 hours</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+        </div>
+      </div>
+      <div id="st-tiles" class="st-tiles"></div>
+      <div class="st-grid">
+        <div class="card"><div class="card-head"><h2>Busiest talkgroups</h2><span class="muted small">Click one to list its calls</span></div><div id="st-tgs" class="st-bars"></div></div>
+        <div class="card"><div class="card-head"><h2>Busiest radios</h2></div><div id="st-srcs" class="st-bars"></div></div>
+        <div class="card"><div class="card-head"><h2>Channels</h2><span class="muted small">Share of the period with recorded audio</span></div><div id="st-chans" class="st-bars"></div></div>
+        <div class="card"><div class="card-head"><h2>Recordings by hour of day</h2></div><div id="st-hours" class="st-cols"></div></div>
+        <div class="card"><div class="card-head"><h2>Recordings by day</h2></div><div id="st-days-bars" class="st-bars"></div></div>
+      </div>
+    </section>
+
     <section id="view-logs" class="view" hidden>
       <div class="page-head">
         <div><h1>Logs</h1><p class="muted">Decoder and capture output</p></div>
@@ -195,9 +277,17 @@
             <label class="field wide"><span>Archive folder</span>
               <span class="joined"><input id="s-archive-dir" class="input" /><button id="browse-dir-btn" type="button" class="btn">Browse</button></span>
             </label>
-            <label class="field"><span>Split file at size (MB)</span><input id="s-file-size" class="input" type="number" min="0.1" step="0.1" /></label>
-            <label class="field"><span>Split file after (minutes, 0 = never)</span><input id="s-file-age" class="input" type="number" min="0" step="1" /></label>
+            <label class="field"><span>Recording</span>
+              <select id="s-recording-mode" class="input"><option value="slices">Time/size slices of each channel</option><option value="calls">One file per call (talkgroup, radio ID)</option></select>
+            </label>
+            <label class="field" data-calls-only><span>Discard calls shorter than (seconds)</span><input id="s-min-call" class="input" type="number" min="0" step="0.5" /></label>
+            <label class="field" data-calls-only><span>Split calls longer than (seconds, 0 = never)</span><input id="s-max-call" class="input" type="number" min="0" step="10" /></label>
+            <label class="toggle field-toggle" data-calls-only><input id="s-keep-encrypted" type="checkbox" /><span>Keep encrypted calls (off: they are deleted, only logged)</span></label>
+            <label class="field" data-slices-only><span>Split file at size (MB)</span><input id="s-file-size" class="input" type="number" min="0.1" step="0.1" /></label>
+            <label class="field" data-slices-only><span>Split file after (minutes, 0 = never)</span><input id="s-file-age" class="input" type="number" min="0" step="1" /></label>
             <label class="field"><span>Discard recordings smaller than (KB, 0 = keep all)</span><input id="s-min-kb" class="input" type="number" min="0" step="10" /></label>
+            <label class="field"><span>Delete recordings older than (days, 0 = keep)</span><input id="s-ret-days" class="input" type="number" min="0" step="1" /></label>
+            <label class="field"><span>Keep the archive under (GB, 0 = no limit; oldest go first)</span><input id="s-ret-gb" class="input" type="number" min="0" step="0.5" /></label>
             <label class="field"><span>Recordings per page</span><input id="s-page-size" class="input" type="number" min="5" max="200" step="1" /></label>
           </div>
         </div>
@@ -227,6 +317,37 @@
               <span class="joined"><input id="s-webhook" class="input" type="url" placeholder="https://" /><button id="webhook-test-btn" type="button" class="btn">Send test</button></span>
               <small id="webhook-result" class="muted" role="status"></small></label>
           </div>
+          <h3 class="sub-head">Alert rules</h3>
+          <p class="muted small">A rule fires when a call meets all of its conditions: talkgroups, radio IDs and talkgroup tags or categories (comma separated, any of them), the radio's emergency flag, encryption, and words in the transcript (any of them; such a rule fires once the call is transcribed). Talkgroup, radio and flag conditions need one file per call.</p>
+          <div id="rule-rows" class="rule-rows"></div>
+          <button id="add-rule-btn" type="button" class="btn">Add rule</button>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Trunked systems and scan lists</h2></div>
+          <p class="muted small">Each system runs on an RTL-SDR of its own (index 0, 1, ... or its numeric serial). In trunk mode dsd-fme follows the control channel and retunes the dongle to each call; in scan mode it steps through the channel map and stops on activity. Calls are always recorded one file per call and carry the system's name. Channel map: one "channel,frequency" per line (DMR Tier III: channel numbers from the log, put the control channel first as 999; Capacity Plus, XPT and EDACS: LSN; NXDN: OFN). P25 needs no map. Talkgroups set not to record are locked out; with "record talkgroups that are not in the list" off, only listed talkgroups are followed.</p>
+          <label class="toggle field-toggle"><input id="s-conventional" type="checkbox" /><span>Run the conventional channels above on their RTL-SDR (switch off to leave every dongle to the systems below)</span></label>
+          <div id="trunk-rows" class="rule-rows"></div>
+          <button id="add-trunk-btn" type="button" class="btn">Add system</button>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Uploads and MQTT</h2></div>
+          <p class="muted small">Finished calls (one file per call) are sent to each service below whose talkgroup filter they pass. Allow and deny take talkgroups or patterns such as 9* (comma separated); empty allow means every talkgroup. OpenMHz and Broadcastify get an M4A copy. API keys and the MQTT password are not shown again once saved.</p>
+          <div id="upload-rows" class="rule-rows"></div>
+          <button id="add-upload-btn" type="button" class="btn">Add upload target</button>
+          <h3 class="sub-head">MQTT</h3>
+          <p class="muted small">Publishes &lt;topic&gt;/call for every call, &lt;topic&gt;/alert for every alert and &lt;topic&gt;/status (retained) every 30 seconds, as JSON.</p>
+          <div class="grid">
+            <label class="toggle field-toggle"><input id="mq-on" type="checkbox" /><span>Publish to an MQTT broker</span></label>
+            <label class="field"><span>Broker host</span><input id="mq-host" class="input" placeholder="broker.lan" /></label>
+            <label class="field"><span>Port</span><input id="mq-port" class="input" type="number" min="1" max="65535" placeholder="1883" /></label>
+            <label class="field"><span>Topic prefix</span><input id="mq-topic" class="input" placeholder="digital-radio-monitor" /></label>
+            <label class="field"><span>User name</span><input id="mq-user" class="input" autocomplete="off" /></label>
+            <label class="field"><span>Password</span><input id="mq-pass" class="input" type="password" autocomplete="new-password" /></label>
+          </div>
+          <h3 class="sub-head">Recent uploads</h3>
+          <ol id="upload-log" class="feed"><li class="feed-empty muted">Nothing uploaded since the server started.</li></ol>
         </div>
 
         <div class="save-bar">
@@ -240,6 +361,10 @@
 
   <aside id="alerts-drawer" class="drawer" hidden aria-label="Alerts">
     <div class="drawer-head"><h2>Alerts</h2><button id="alerts-close" class="icon-btn" type="button" aria-label="Close alerts"><svg><use href="#i-close"/></svg></button></div>
+    <div class="sc-actions drawer-prefs">
+      <label class="toggle"><input id="al-sound" type="checkbox" /><span>Alert sounds</span></label>
+      <label class="toggle"><input id="al-notify" type="checkbox" /><span>Desktop notifications</span></label>
+    </div>
     <ol id="alerts-list" class="feed"></ol>
   </aside>
 
@@ -286,6 +411,16 @@
         <button value="cancel" class="btn">Cancel</button>
         <button value="select" class="btn primary">Use this folder</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="login-dialog" class="dialog">
+    <form id="login-form">
+      <h2>Sign in</h2>
+      <p class="muted small">This monitor is protected by a password.</p>
+      <label class="field"><span>Password</span><input id="login-password" type="password" autocomplete="current-password" required></label>
+      <p id="login-error" class="form-error" hidden></p>
+      <div class="dialog-actions"><button class="btn primary" type="submit">Sign in</button></div>
     </form>
   </dialog>
 

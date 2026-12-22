@@ -3,14 +3,17 @@ Digital Radio Monitor – Web Server
 REST API, server-sent events + file-based settings persistence (settings.json).
 """
 
+import csv
 import html
 import http.server
 import ipaddress
 import queue
 import select
 import socket
+import subprocess
 import signal
 import threading
+import time
 import json
 import logging
 import math
@@ -33,6 +36,16 @@ from live import LiveHub, VOICE_RATE
 from live_stt import EngineTurns, LiveTranscriber
 import stt
 import events
+import talkgroups
+import alerts
+import uploads
+import mqtt
+import trunking
+import rtl
+import retention
+import stats
+import access
+import metrics
 from events import EventBus
 
 # ── Logging ────────────────────────────────────────────────────────────────────
@@ -64,6 +77,7 @@ def _init_mongo():
             col = db["transcripts"]
             col.create_index([("transcript", pymongo.TEXT), ("filename", pymongo.TEXT)])
             col.create_index("filename", unique=True)
+            col.create_index([("call.talkgroup", pymongo.ASCENDING), ("start", pymongo.DESCENDING)])
             mongo_client = client
             mongo_col = col
             log.info(f"MongoDB connected: {MONGO_URL}")
@@ -116,6 +130,7 @@ HTML_DIR     = os.path.join(STATIC_DIR, "html")
 # Resolved after settings load.
 ROOT_DIR     = os.environ.get("ROOT_DIR", "/mnt" if os.path.exists("/.dockerenv") else ".")
 SETTINGS_FILE = os.path.join(ROOT_DIR, "settings.json")
+lists = talkgroups.Lists(os.path.join(ROOT_DIR, "talkgroups.json"))
 
 # ── Default settings (overridden by env vars at first boot, then by saved JSON) ─
 _DEFAULT_SETTINGS = {
@@ -127,7 +142,7 @@ _DEFAULT_SETTINGS = {
     "ppm":         int(os.environ.get("PPM",   0)),
     "bandwidth":   int(os.environ.get("BANDWIDTH", 12)),
     "squelch":     int(os.environ.get("SQUELCH_RMS", 0)),
-    "device_index": int(os.environ.get("INDEX", 0)),
+    "device_index": rtl.clean_device(os.environ.get("INDEX", 0)),
     "decoder_mode": os.environ.get("DECODER_MODE", "auto"),
     # STT
     "stt_mode":    os.environ.get("STT_MODE", "budget"),  # budget | performance (Whisper only)
@@ -147,6 +162,25 @@ _DEFAULT_SETTINGS = {
     "channels": [],
     # Recordings smaller than this many KB are discarded after encoding (0 = keep everything).
     "min_recording_kb": 0,
+    # "slices": a file per time/size slice of a channel; "calls": a file per call with its talkgroup and radio ID.
+    "recording_mode": "slices",
+    "min_call_seconds": 1.0,      # call mode: shorter calls are deleted
+    "max_call_seconds": 0,        # call mode: longer calls are split into parts (0 = never)
+    "keep_encrypted_calls": True,  # call mode: False deletes calls the decoder marks encrypted
+    "record_unknown_talkgroups": True,  # call mode: False keeps only talkgroups listed in talkgroups.json
+    # Alert rules by talkgroup, radio ID, tag, radio emergency, encryption and transcript words (see alerts.py).
+    "alert_rules": [],
+    # Call uploads (Rdio Scanner, OpenMHz, Broadcastify Calls) and MQTT; see uploads.py and mqtt.py.
+    # Trunked systems and scan lists, each on an RTL-SDR of its own (see trunking.py); the conventional channels
+    # (frequency / channels on device_index) can be switched off to leave every dongle to them.
+    "trunked_systems": [],
+    "conventional_enabled": True,
+    # Archive retention: recordings older than this many days are deleted (0 = keep), then the oldest until the
+    # archive is under retention_max_gb (0 = no limit). Checked every 10 minutes.
+    "retention_days": 0,
+    "retention_max_gb": 0,
+    "uploads": [],
+    "mqtt": {"enabled": False, "host": "", "port": 1883, "topic": "digital-radio-monitor", "username": "", "password": ""},
 }
 
 # ── Settings store (in-memory, mirrored to disk) ───────────────────────────────
@@ -196,8 +230,11 @@ _ALLOWED_SETTINGS_KEYS = {
     "device_index", "decoder_mode", "stt_mode", "stt_language", "stt_engine", "auto_transcribe",
     "live_transcribe",
     "emergency_keywords", "alert_webhook_url", "archive_dir", "file_size_limit_mb", "file_max_age_minutes",
-    "channels", "min_recording_kb",
+    "channels", "min_recording_kb", "recording_mode", "min_call_seconds", "max_call_seconds", "keep_encrypted_calls",
+    "record_unknown_talkgroups", "alert_rules", "uploads", "mqtt",
+    "trunked_systems", "conventional_enabled", "retention_days", "retention_max_gb",
 }
+RECORDING_MODES = ("slices", "calls")
 
 def normalize_channels(channels: list) -> list:
     """Canonical stored form: only known keys; trim_hz omitted when 0 and enabled omitted when true."""
@@ -219,13 +256,40 @@ def normalize_channels(channels: list) -> list:
         out.append(item)
     return out
 
+def clean_uploads(value) -> list:
+    """Validated upload targets; a masked key keeps the stored key of the target with the same id."""
+    if not isinstance(value, list):
+        raise uploads.TargetError("uploads must be a list")
+    previous = {t.get("id"): t for t in _settings.get("uploads", []) or [] if isinstance(t, dict)}
+    return [uploads.clean_target(t, previous) for t in value]
+
+
+def conventional_device(s: dict):
+    """The dongle the conventional channels use, or None when they are switched off."""
+    return s.get("device_index", 0) if s.get("conventional_enabled", True) is not False else None
+
+
+def public_settings() -> dict:
+    """Settings as the API shows them: API keys and the MQTT password are masked."""
+    with _settings_lock:
+        snap = dict(_settings)
+    snap["uploads"] = uploads.masked(snap.get("uploads"))
+    m = dict(snap.get("mqtt") or {})
+    if m.get("password"):
+        m["password"] = uploads.MASK
+    snap["mqtt"] = m
+    return snap
+
+
 def update_settings(partial: dict):
     """Merge partial dict into settings and persist. Unknown keys are rejected."""
     with _settings_lock:
         # Type-cast numeric fields
-        int_fields = {"page_size", "ppm", "bandwidth", "squelch", "device_index"}
-        float_fields = {"gain", "file_size_limit_mb", "file_max_age_minutes", "min_recording_kb"}
-        bool_fields = {"auto_transcribe", "live_transcribe"}
+        int_fields = {"page_size", "ppm", "bandwidth", "squelch"}
+        float_fields = {"gain", "file_size_limit_mb", "file_max_age_minutes", "min_recording_kb",
+                        "min_call_seconds", "max_call_seconds", "retention_days", "retention_max_gb"}
+        bool_fields = {"auto_transcribe", "live_transcribe", "keep_encrypted_calls", "record_unknown_talkgroups",
+                       "conventional_enabled"}
         for k, v in partial.items():
             if k not in _ALLOWED_SETTINGS_KEYS:
                 log.warning(f"Ignoring unknown settings key: {k!r}")
@@ -242,6 +306,8 @@ def update_settings(partial: dict):
                     pass
             elif k in bool_fields:
                 _settings[k] = bool(v)
+            elif k == "device_index":
+                _settings[k] = rtl.clean_device(v)     # checked in the POST handler; an index or a serial
             elif k == "channels":
                 if v in ([], None):
                     _settings[k] = []
@@ -253,6 +319,33 @@ def update_settings(partial: dict):
                         log.warning(f"Rejected invalid channels setting: {e}")
             elif k == "emergency_keywords" and isinstance(v, list):
                 _settings[k] = [str(kw).strip() for kw in v if str(kw).strip()]
+            elif k == "trunked_systems":
+                try:
+                    _settings[k] = trunking.clean_systems(v, conventional_device({**_settings, **partial}))
+                except trunking.TrunkError as e:
+                    log.warning(f"Rejected trunked systems: {e}")
+            elif k == "uploads":
+                try:
+                    _settings[k] = clean_uploads(v)
+                except uploads.TargetError as e:
+                    log.warning(f"Rejected upload targets: {e}")
+            elif k == "mqtt":
+                try:
+                    _settings[k] = mqtt.clean_config(v, _settings.get("mqtt"), uploads.MASK)
+                except ValueError as e:
+                    log.warning(f"Rejected MQTT settings: {e}")
+            elif k == "alert_rules":
+                if isinstance(v, list):
+                    try:
+                        _settings[k] = [alerts.clean_rule(r) for r in v]
+                    except alerts.RuleError as e:
+                        log.warning(f"Rejected alert rules: {e}")
+            elif k == "recording_mode":
+                mode = str(v).strip().lower()
+                if mode in RECORDING_MODES:
+                    _settings[k] = mode
+                else:
+                    log.warning(f"Ignoring unknown recording mode: {mode!r}")
             elif k == "stt_engine":
                 engine = str(v).strip()
                 if engine == "auto" or engine in stt.ENGINE_NAMES:
@@ -314,18 +407,50 @@ _alerts_lock   = threading.Lock()
 _active_transcriptions = set()
 _active_transcriptions_lock = threading.Lock()
 
-def record_alert(file_url: str, text: str, keywords: list):
+def record_alert(file_url: str, text: str, keywords: list, rule: dict = None, call: dict = None):
+    """Store and broadcast an alert, and send it to the webhook. Without a rule it is an emergency keyword match
+    in a transcript; with one, an alert rule that the call (and its transcript, for rules with words) met."""
     alert = {
         "file":      file_url,
         "text":      text[:500],
         "keywords":  keywords,
         "timestamp": datetime.now().isoformat(),
+        "rule":      rule["name"] if rule else None,
+        "tone":      rule["tone"] if rule else "siren",
+        "call":      call,
     }
     with _alerts_lock:
         _alerts.appendleft(alert)
+    counters.inc("drm_alerts_total", {"rule": rule["name"] if rule else "keyword"})
     bus.publish("alert", alert)
-    log.warning(f"EMERGENCY detected in {file_url}: {keywords}")
-    notify_webhook({"event": "recording", **alert})
+    mqtt_pub.send("alert", alert)
+    if rule:
+        log.warning(f"Alert rule '{rule['name']}' matched {file_url}" + (f": {keywords}" if keywords else ""))
+        if rule["webhook"]:
+            notify_webhook({"event": "rule", **alert})
+    else:
+        log.warning(f"EMERGENCY detected in {file_url}: {keywords}")
+        notify_webhook({"event": "recording", **alert})
+
+
+def alert_rules() -> list:
+    """Rules from settings; a rule edited by hand into something invalid is skipped (and logged) instead of
+    breaking every alert."""
+    out = []
+    for raw in get_setting("alert_rules", []) or []:
+        try:
+            out.append(alerts.clean_rule(raw))
+        except alerts.RuleError as e:
+            log.warning(f"Skipping alert rule: {e}")
+    return out
+
+
+def call_summary(call: dict) -> str:
+    """One line for a call alert: talkgroup and radio with their names, flags and length."""
+    tg = f"TG {call.get('talkgroup')}" + (f" {call['talkgroup_alias']}" if call.get("talkgroup_alias") else "")
+    src = str(call.get("source")) + (f" ({call['source_alias']})" if call.get("source_alias") else "")
+    flags = [f for f, on in (("radio emergency", call.get("emergency")), ("encrypted", call.get("encrypted"))) if on]
+    return f"{tg} from {src}" + (f", {', '.join(flags)}" if flags else "") + f", {call.get('duration', 0)} s"
 
 def post_webhook(payload: dict, url: str = None, timeout: float = 5):
     """POST `payload` as JSON to the alert webhook. Returns (ok, http_status or None, error text or None)."""
@@ -464,6 +589,15 @@ def parse_filename(abs_path: str) -> dict:
         except (OSError, json.JSONDecodeError) as e:
             log.debug(f"Could not read transcript for {abs_path}: {e}")
 
+    call = None
+    cp = abs_path + ".call.json"
+    if os.path.isfile(cp):
+        try:
+            with open(cp) as f:
+                call = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            log.debug(f"Could not read call metadata for {abs_path}: {e}")
+
     with _active_transcriptions_lock:
         is_transcribing = abs_path in _active_transcriptions
 
@@ -481,7 +615,27 @@ def parse_filename(abs_path: str) -> dict:
         "emergency":       bool(alerts_cached),
         "is_transcribing": is_transcribing,
         "is_transcribed":  os.path.isfile(tp),
+        "call":            lists.annotate(call),
     }
+
+
+def call_filters(qs) -> dict:
+    """Call metadata filters of /api/audio_files: talkgroup, source, encrypted=1, call_emergency=1.
+    Keys are fields of a recording's `call`; numeric IDs compare as numbers, like the sidecar stores them."""
+    filters = {}
+    for key in ("talkgroup", "source"):
+        v = qs.get(key, [""])[0].strip()
+        if v:
+            filters[key] = int(v) if v.isdigit() else v
+    for key, param in (("encrypted", "encrypted"), ("emergency", "call_emergency")):
+        if qs.get(param, [""])[0] in ("1", "true"):
+            filters[key] = True
+    return filters
+
+
+def call_matches(item: dict, filters: dict) -> bool:
+    call = item.get("call") or {}
+    return all(call.get(k) == v for k, v in filters.items())
 
 # ── Transcription ──────────────────────────────────────────────────────────────
 _engine_turns = EngineTurns()
@@ -511,6 +665,9 @@ def transcribe_file(abs_path: str) -> dict:
             except OSError: pass
             if result["emergency"]:
                 record_alert(url, text, found)
+            call = parse_filename(abs_path)["call"]
+            for rule, words in alerts.rules_for_transcript(alert_rules(), call, text):
+                record_alert(url, text, words, rule=rule, call=call)
             bus.publish("transcript", {"url": url, "text": text, "alerts": found, "emergency": bool(found)})
             log.info(f"Done ({duration}s): {text[:80]}")
             threading.Thread(target=mongo_upsert, args=(parse_filename(abs_path),), daemon=True).start()
@@ -536,13 +693,57 @@ def status_snapshot() -> dict:
             item.update(st)
             item["state"] = "running" if st["running"] else "stopped"
         chans.append(item)
-    mode = live["mode"] if chans else "single"
+    mode = live["mode"] if chans or live["mode"] == "off" else "single"
     return {"mode": mode, "center_hz": live.get("center_hz"), "channels": chans,
             "frequency": get_setting("frequency"), "decoder_mode": get_setting("decoder_mode"),
             "live": process_runner.live_labels() if process_runner else [],
             "span_hz": SAMPLE_RATE if live.get("center_hz") else None,
             "taps": live_hub.tap_list() if live_hub else [],
-            "live_stt": live_stt_enabled(), "ai_available": AI_AVAILABLE}
+            "live_stt": live_stt_enabled(), "ai_available": AI_AVAILABLE,
+            "trunked": live.get("trunked", []), "conventional": get_setting("conventional_enabled", True) is not False}
+
+
+def apply_retention() -> int:
+    """Delete what the retention settings say to; returns how many recordings went."""
+    try:
+        days = max(0.0, float(get_setting("retention_days", 0) or 0))
+        max_gb = max(0.0, float(get_setting("retention_max_gb", 0) or 0))
+    except (TypeError, ValueError):
+        return 0
+    if not days and not max_gb:
+        return 0
+    files = []
+    for path in get_audio_files():
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        side = sum(os.path.getsize(path + x) for x in retention.SIDECARS if os.path.exists(path + x))
+        files.append((path, st.st_mtime, st.st_size + side))
+    doomed = retention.plan(files, time.time(), days, int(max_gb * 1024 ** 3))
+    if not doomed:
+        return 0
+    freed = sum(retention.delete(p, audio_dir()) for p in doomed)
+    if mongo_col is not None:
+        try:
+            mongo_col.delete_many({"filename": {"$in": [os.path.basename(p) for p in doomed]}})
+        except Exception as e:
+            log.error(f"Retention: MongoDB cleanup failed: {e}")
+    msg = f"Retention: deleted {len(doomed)} recordings ({freed / 1024 ** 2:.1f} MB)"
+    log.info(msg)
+    if process_runner:
+        process_runner.log_queue.append(f"[system] {msg}")
+    return len(doomed)
+
+
+def _retention_worker():
+    time.sleep(60)
+    while True:
+        try:
+            apply_retention()
+        except Exception as e:
+            log.error(f"Retention failed: {e}")
+        time.sleep(600)
 
 
 def _status_broadcaster():
@@ -552,6 +753,11 @@ def _status_broadcaster():
     while True:
         time.sleep(0.5)
         tick += 1
+        if tick % 60 == 0:                               # every 30 s, retained, for MQTT dashboards
+            try:
+                mqtt_pub.send("status", status_snapshot(), retain=True)
+            except Exception as e:
+                log.error(f"MQTT status failed: {e}")
         if not bus.has_subscribers():
             continue
         try:
@@ -563,10 +769,50 @@ def _status_broadcaster():
             log.error(f"Status broadcast failed: {e}")
 
 
+def _log_integration(msg: str):
+    """Upload and MQTT messages go to the server log and the Logs page."""
+    log.info(msg)
+    if process_runner:
+        process_runner.log_queue.append(f"[upload] {msg}")
+
+
+gate = access.Access()
+counters = metrics.Counters()
+STARTED = time.time()
+uploader = uploads.Uploader(lambda: get_setting("uploads", []) or [], _log_integration)
+mqtt_pub = mqtt.Publisher(lambda: get_setting("mqtt"), _log_integration)
+
+
+def run_call_script(path: str):
+    """CALL_SCRIPT (environment only, never set from the web UI): run after each finished call with the recording
+    and its .call.json as arguments, like trunk-recorder's uploadScript."""
+    script = os.environ.get("CALL_SCRIPT", "").strip()
+    if not script:
+        return
+    def run():
+        try:
+            r = subprocess.run([script, path, path + ".call.json"], capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                _log_integration(f"CALL_SCRIPT exited {r.returncode} for {os.path.basename(path)}: {r.stderr.strip()[:300]}")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            _log_integration(f"CALL_SCRIPT failed for {os.path.basename(path)}: {e}")
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _on_recording(path):
     info = parse_filename(path)
     bus.publish("recording", info)
     threading.Thread(target=mongo_upsert, args=(info,), daemon=True).start()
+    counters.inc("drm_recordings_total")
+    if info["call"]:
+        system = {"system": info["call"].get("system") or "conventional"}
+        counters.inc("drm_calls_total", system)
+        counters.inc("drm_call_seconds_total", system, info["call"].get("duration") or 0)
+        for rule in alerts.rules_for_call(alert_rules(), info["call"]):
+            record_alert(info["url"], call_summary(info["call"]), [], rule=rule, call=info["call"])
+        uploader.submit(path, info["call"])
+        mqtt_pub.send("call", {"file": info["url"], "frequency": info["frequency"], **info["call"]})
+        run_call_script(path)
 
 # ── Live transcription ────────────────────────────────────────────────────────
 _live_texts: deque = deque(maxlen=50)
@@ -813,14 +1059,62 @@ class Server(http.server.SimpleHTTPRequestHandler):
         self._json(200, {"frequencies": sorted(found, key=num), "configured": configured})
 
     # ── Routing ───────────────────────────────────────────────────────────────
+    def _login_required(self, path) -> bool:
+        """Answer 401 (and return True) when login is on and this request has no valid session or token."""
+        if not access.needs_login(path) or gate.allowed(self.headers.get("Cookie"), self.headers.get("Authorization")):
+            return False
+        self._json(401, {"error": "login required"})
+        return True
+
+    def _api_login(self):
+        body = self._read_json_object()
+        if body is None:
+            return
+        if not gate.enabled:
+            self._json(200, {"ok": True, "required": False}); return
+        token, wait = gate.login(body.get("password", ""), self.client_address[0])
+        if wait:
+            self._json(429, {"error": f"Too many wrong passwords; try again in {wait} s"}); return
+        if not token:
+            log.warning(f"Failed login from {self.client_address[0]}")
+            self._json(401, {"error": "Wrong password"}); return
+        data = json.dumps({"ok": True}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Set-Cookie", f"{access.COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                                       f"Max-Age={access.SESSION_DAYS * 86400}")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _api_logout(self):
+        gate.logout(self.headers.get("Cookie"))
+        self.send_response(200)
+        self.send_header("Set-Cookie", f"{access.COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         try:
             parsed = urllib.parse.urlparse(self.path)
             p      = parsed.path
             qs     = urllib.parse.parse_qs(parsed.query)
+            if self._login_required(p):
+                return
             
-            if p == "/health":
+            if p == "/api/auth":
+                self._json(200, {"required": gate.enabled,
+                                 "authenticated": gate.allowed(self.headers.get("Cookie"), self.headers.get("Authorization"))})
+            elif p == "/health":
                 self._text(200, "OK")
+            elif p == "/metrics":
+                totals, queued = uploader.counts()
+                body = metrics.render(counters, status_snapshot(), totals, queued, STARTED).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             elif p == "/api/transcribe/status":
                 self._api_transcribe_status(qs)
             elif p == "/api/audio_files":
@@ -851,6 +1145,15 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 self._api_live_tap(qs)
             elif p == "/api/live/spectrum":
                 self._api_live_spectrum()
+            elif p == "/api/talkgroups":
+                self._api_lists_get(qs)
+            elif p == "/api/talkgroups/export":
+                self._api_lists_export(qs)
+            elif p == "/api/stats":
+                self._api_stats(qs)
+            elif p == "/api/uploads":
+                recent, queued = uploader.recent()
+                self._json(200, {"recent": recent, "queued": queued})
             elif p == "/api/live/transcripts":
                 with _live_texts_lock:
                     items = list(_live_texts)
@@ -923,7 +1226,13 @@ class Server(http.server.SimpleHTTPRequestHandler):
             if self._reject_cross_site(need_json=True):
                 return
             p = urllib.parse.urlparse(self.path).path
-            if p == "/api/transcribe":
+            if self._login_required(p):
+                return
+            if p == "/api/login":
+                self._api_login()
+            elif p == "/api/logout":
+                self._api_logout()
+            elif p == "/api/transcribe":
                 self._api_transcribe()
             elif p == "/api/settings":
                 self._api_settings_post()
@@ -931,6 +1240,10 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 self._api_live_taps_post()
             elif p == "/api/alerts/test":
                 self._api_alerts_test()
+            elif p == "/api/talkgroups":
+                self._api_lists_post()
+            elif p == "/api/talkgroups/import":
+                self._api_lists_import()
             else:
                 self.send_error(404)
         except Exception as e:
@@ -942,6 +1255,8 @@ class Server(http.server.SimpleHTTPRequestHandler):
             if self._reject_cross_site(need_json=False):
                 return
             parsed = urllib.parse.urlparse(self.path)
+            if self._login_required(parsed.path):
+                return
             if parsed.path == "/api/live/taps":
                 self._api_live_taps_delete(urllib.parse.parse_qs(parsed.query))
             else:
@@ -960,6 +1275,7 @@ class Server(http.server.SimpleHTTPRequestHandler):
         search_q  = qs.get("search", [""])[0].strip()
         freq_q    = qs.get("frequency", [""])[0].strip()
         emergency_only = qs.get("emergency", [""])[0] in ("1", "true")
+        call_f = call_filters(qs)
 
         if mongo_col is not None and search_q:
             query = {"$or": [
@@ -970,6 +1286,8 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 query = {"$and": [query, {"frequency": freq_q}]}
             if emergency_only:
                 query = {"$and": [query, {"emergency": True}]}
+            if call_f:
+                query = {"$and": [query, {f"call.{k}": v for k, v in call_f.items()}]}
             total = mongo_col.count_documents(query)
             pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
             page  = min(page, pages)
@@ -981,6 +1299,7 @@ class Server(http.server.SimpleHTTPRequestHandler):
             docs = []
             for d in cursor:
                 d.pop("_id", None)
+                d["call"] = lists.annotate(d.get("call"))
                 abs_p = os.path.abspath(os.path.join(audio_dir(), d["filename"]))
                 with _active_transcriptions_lock:
                     d["is_transcribing"] = abs_p in _active_transcriptions
@@ -1000,12 +1319,14 @@ class Server(http.server.SimpleHTTPRequestHandler):
         if freq_q:
             all_f = [f for f in all_f if os.path.basename(f).split("-")[1:2] == [freq_q]]
         
-        if (search_q and mongo_col is None) or emergency_only:
+        if (search_q and mongo_col is None) or emergency_only or call_f:
             parsed_all = [parse_filename(f) for f in all_f]
             filtered = []
             lower_q = search_q.lower()
             for d in parsed_all:
                 if emergency_only and not d["emergency"]:
+                    continue
+                if not call_matches(d, call_f):
                     continue
                 if not lower_q or lower_q in d["filename"].lower() or (d["transcript"] and lower_q in d["transcript"].lower()):
                     filtered.append(d)
@@ -1117,8 +1438,7 @@ class Server(http.server.SimpleHTTPRequestHandler):
 
     # ── API: settings GET ─────────────────────────────────────────────────────
     def _api_settings_get(self):
-        with _settings_lock:
-            snap = dict(_settings)
+        snap = public_settings()
         snap["ai_available"] = AI_AVAILABLE
         self._json(200, snap)
 
@@ -1134,6 +1454,120 @@ class Server(http.server.SimpleHTTPRequestHandler):
 
 
     # ── API: settings POST ────────────────────────────────────────────────────
+    # ── API: statistics ───────────────────────────────────────────────────────
+    _stats_cache = {}
+    _stats_lock = threading.Lock()
+
+    def _api_stats(self, qs):
+        """?days=1..90 (default 7)&tz=<minutes east of UTC, the viewer's>. Recordings are picked by file time; results
+        are cached for 60 s."""
+        try:
+            days = min(90, max(1, int(qs.get("days", ["7"])[0])))
+            tz = qs.get("tz", [None])[0]
+            tz = None if tz in (None, "") else max(-14 * 60, min(14 * 60, int(tz)))
+        except ValueError:
+            self._json(400, {"error": "days and tz must be numbers"}); return
+        cls = type(self)
+        with cls._stats_lock:
+            hit = cls._stats_cache.get((days, tz))
+            if hit and time.time() - hit[0] < 60:
+                self._json(200, hit[1]); return
+            since = time.time() - days * 86400
+            items = []
+            for path in get_audio_files():           # newest first
+                try:
+                    if os.path.getmtime(path) < since:
+                        break
+                except OSError:
+                    continue
+                items.append(parse_filename(path))
+            data = stats.summarize(items, days, tz)
+            cls._stats_cache[(days, tz)] = (time.time(), data)
+        self._json(200, data)
+
+    # ── API: talkgroup and radio ID lists ─────────────────────────────────────
+    def _list_kind(self, value):
+        if value not in talkgroups.KINDS:
+            self._json(400, {"error": f"kind must be one of {', '.join(talkgroups.KINDS)}"})
+            return None
+        return value
+
+    def _read_json_object(self):
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        except Exception as e:
+            self._json(400, {"error": f"Bad request: {e}"}); return None
+        if not isinstance(body, dict):
+            self._json(400, {"error": "Bad request: expected a JSON object"}); return None
+        return body
+
+    def _api_lists_get(self, qs):
+        """?kind=talkgroups|radio_ids&q=<text in ID, name, tag, category>&offset=&limit= (at most 500)."""
+        kind = self._list_kind(qs.get("kind", ["talkgroups"])[0])
+        if not kind:
+            return
+        q = qs.get("q", [""])[0].strip().lower()
+        try:
+            offset = max(0, int(qs.get("offset", ["0"])[0]))
+            limit = min(500, max(1, int(qs.get("limit", ["200"])[0])))
+        except ValueError:
+            self._json(400, {"error": "offset and limit must be numbers"}); return
+        items = sorted(lists.items(kind), key=lambda i: (isinstance(i["id"], str), i["id"]))
+        if q:
+            items = [i for i in items if any(q in str(v).lower() for k, v in i.items() if k != "record" and v is not None)]
+        self._json(200, {"kind": kind, "total": len(items), "items": items[offset:offset + limit],
+                         "record_unknown": get_setting("record_unknown_talkgroups", True)})
+
+    def _api_lists_post(self):
+        """{"kind", "upsert": [items], "delete": [ids]}: edit single rows."""
+        body = self._read_json_object()
+        if body is None:
+            return
+        kind = self._list_kind(body.get("kind"))
+        if not kind:
+            return
+        upsert, delete = body.get("upsert") or [], body.get("delete") or []
+        if not isinstance(upsert, list) or not isinstance(delete, list) or not all(isinstance(i, dict) for i in upsert):
+            self._json(400, {"error": "upsert must be a list of objects and delete a list of IDs"}); return
+        try:
+            count = lists.change(kind, upsert=upsert, delete=delete)
+        except talkgroups.ListError as e:
+            self._json(400, {"error": str(e)}); return
+        self._json(200, {"ok": True, "total": count})
+
+    def _api_lists_import(self):
+        """{"kind", "csv": "<file text>", "replace": bool}: dsd-fme group.csv, trunk-recorder or RadioReference
+        talkgroups, trunk-recorder unit tags."""
+        body = self._read_json_object()
+        if body is None:
+            return
+        kind = self._list_kind(body.get("kind"))
+        if not kind:
+            return
+        try:
+            items = talkgroups.parse_csv(kind, str(body.get("csv", "")))
+        except (talkgroups.ListError, csv.Error) as e:
+            self._json(400, {"error": f"Could not read the file: {e}"}); return
+        count = lists.change(kind, upsert=items, replace=bool(body.get("replace")))
+        log.info(f"Imported {len(items)} {kind} ({'replacing' if body.get('replace') else 'merged'}), {count} in the list")
+        self._json(200, {"ok": True, "imported": len(items), "total": count})
+
+    def _api_lists_export(self, qs):
+        kind = self._list_kind(qs.get("kind", ["talkgroups"])[0])
+        if not kind:
+            return
+        items = sorted(lists.items(kind), key=lambda i: (isinstance(i["id"], str), i["id"]))
+        body = talkgroups.to_csv(kind, items).encode()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{kind}.csv"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _api_settings_post(self):
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -1146,11 +1580,30 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 plan_channels(body["channels"], DECODER_MODES)
             except PlanError as e:
                 self._json(400, {"ok": False, "error": f"Invalid channels: {e}"}); return
+        if "alert_rules" in body:
+            try:
+                if not isinstance(body["alert_rules"], list):
+                    raise alerts.RuleError("alert_rules must be a list")
+                for r in body["alert_rules"]:
+                    alerts.clean_rule(r)
+            except alerts.RuleError as e:
+                self._json(400, {"ok": False, "error": f"Invalid alert rules: {e}"}); return
+        try:
+            with _settings_lock:
+                if "uploads" in body:
+                    clean_uploads(body["uploads"])
+                if "mqtt" in body:
+                    mqtt.clean_config(body["mqtt"], _settings.get("mqtt"), uploads.MASK)
+                if "device_index" in body:
+                    rtl.clean_device(body["device_index"])
+                if "trunked_systems" in body or "device_index" in body or "conventional_enabled" in body:
+                    merged = {**_settings, **body}
+                    trunking.clean_systems(merged.get("trunked_systems") or [], conventional_device(merged))
+        except ValueError as e:
+            self._json(400, {"ok": False, "error": str(e)}); return
         update_settings(body)
-        with _settings_lock:
-            snap = dict(_settings)
         log.info(f"Settings updated: {list(body.keys())}")
-        self._json(200, {"ok": True, "settings": snap})
+        self._json(200, {"ok": True, "settings": public_settings()})
 
     # ── Static / audio / HTML ─────────────────────────────────────────────────
     def _audio(self, path):
@@ -1371,6 +1824,7 @@ if __name__ == "__main__":
     process_runner.start()
     signal.signal(signal.SIGTERM, _handle_sigterm)
     threading.Thread(target=_status_broadcaster, daemon=True).start()
+    threading.Thread(target=_retention_worker, daemon=True).start()
 
     # Threaded: event streams stay open for as long as a browser tab does.
     http.server.ThreadingHTTPServer.daemon_threads = True

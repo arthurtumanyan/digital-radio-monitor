@@ -201,6 +201,125 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.getj("/api/audio_files?search=dpmr")["total"], 1)
         self.assertEqual(self.getj("/api/frequencies")["frequencies"], ["446.0000M", "446.2250M", "446.3000M"])
 
+    def test_call_metadata_and_filters(self):
+        day = os.path.join(self.tmp, "voices", "2026-12-21"); os.makedirs(day)
+        self.addCleanup(shutil.rmtree, day, True)
+        calls = {"voice-446.0000M-dmr-8K-1797851175-1797851177-9_2501234.mp3":
+                 {"talkgroup": 9, "source": 2501234, "encrypted": True, "emergency": False, "slot": 2},
+                 "voice-446.0000M-dmr-8K-1797851180-1797851190-100_77.mp3":
+                 {"talkgroup": 100, "source": 77, "encrypted": False, "emergency": True, "slot": 1}}
+        for name, meta in calls.items():
+            open(os.path.join(day, name), "w").close()
+            with open(os.path.join(day, name + ".call.json"), "w") as f:
+                json.dump(meta, f)
+        self.assertEqual(self.getj("/api/audio_files")["total"], 6)
+        d = self.getj("/api/audio_files?talkgroup=9")
+        self.assertEqual(d["total"], 1)
+        self.assertEqual(d["files"][0]["call"]["source"], 2501234)
+        self.assertEqual(self.getj("/api/audio_files?source=77")["files"][0]["call"]["talkgroup"], 100)
+        self.assertEqual(self.getj("/api/audio_files?encrypted=1")["files"][0]["call"]["talkgroup"], 9)
+        self.assertEqual(self.getj("/api/audio_files?call_emergency=1")["files"][0]["call"]["talkgroup"], 100)
+        self.assertEqual(self.getj("/api/audio_files?talkgroup=9&encrypted=1")["total"], 1)
+        self.assertEqual(self.getj("/api/audio_files?talkgroup=9&call_emergency=1")["total"], 0)
+        self.assertEqual(self.getj("/api/audio_files?talkgroup=9&search=2501234")["total"], 1)
+        self.assertEqual(self.getj("/api/audio_files?frequency=446.2250M&talkgroup=9")["total"], 0)
+        slices = [f for f in self.getj("/api/audio_files?frequency=446.3000M")["files"]]
+        self.assertIsNone(slices[0]["call"])
+
+    def test_recording_mode_settings(self):
+        self.post({"recording_mode": "calls", "min_call_seconds": "2.5", "max_call_seconds": 300,
+                   "keep_encrypted_calls": False})
+        s = self.saved()
+        self.assertEqual((s["recording_mode"], s["min_call_seconds"], s["max_call_seconds"], s["keep_encrypted_calls"]),
+                         ("calls", 2.5, 300.0, False))
+        self.post({"recording_mode": "bogus"})
+        self.assertEqual(self.saved()["recording_mode"], "calls")
+        self.post({"recording_mode": "slices", "min_call_seconds": 1, "max_call_seconds": 0, "keep_encrypted_calls": True})
+
+    def test_talkgroup_lists(self):
+        self.addCleanup(lambda: os.path.exists(os.path.join(self.tmp, "talkgroups.json"))
+                        and os.remove(os.path.join(self.tmp, "talkgroups.json")))
+        code, r = self.post({"kind": "talkgroups", "csv": "DEC,Mode,Name of Group,Tag\n9,A,Fire,F\n100,B,Noise,N\n",
+                             "replace": True}, "/api/talkgroups/import")
+        self.assertEqual((code, r["imported"], r["total"]), (200, 2, 2))
+        code, r = self.post({"kind": "radio_ids", "csv": "2501234,Engine 5\n"}, "/api/talkgroups/import")
+        self.assertEqual(r["total"], 1)
+        d = self.getj("/api/talkgroups?kind=talkgroups")
+        self.assertEqual(([i["id"] for i in d["items"]], d["total"], d["record_unknown"]), ([9, 100], 2, True))
+        self.assertEqual(self.getj("/api/talkgroups?kind=talkgroups&q=noise")["items"][0]["record"], False)
+        code, r = self.post({"kind": "talkgroups", "upsert": [{"id": 9, "name": "Fire Dispatch", "tag": "F"}],
+                             "delete": [100]}, "/api/talkgroups")
+        self.assertEqual((code, r["total"]), (200, 1))
+        code, headers, body = self.get("/api/talkgroups/export?kind=talkgroups")
+        self.assertEqual((code, headers["Content-Type"]), (200, "text/csv; charset=utf-8"))
+        self.assertIn(b"9,A,Fire Dispatch,Fire Dispatch,9,,F,", body)
+        self.assertEqual(self.raw("GET", "/api/talkgroups?kind=bogus", body=None), 400)
+        self.assertEqual(self.post({"kind": "talkgroups", "csv": "Name\nx\n"}, "/api/talkgroups/import")[0], 400)
+        self.assertEqual(self.post({"kind": "talkgroups", "upsert": "x"}, "/api/talkgroups")[0], 400)
+        day = os.path.join(self.tmp, "voices", "2026-12-22"); os.makedirs(day)
+        self.addCleanup(shutil.rmtree, day, True)
+        name = "voice-446.0000M-dmr-8K-1797851175-1797851177-9_2501234.mp3"
+        open(os.path.join(day, name), "w").close()
+        with open(os.path.join(day, name + ".call.json"), "w") as f:
+            json.dump({"talkgroup": 9, "source": 2501234}, f)
+        call = self.getj("/api/audio_files?talkgroup=9")["files"][0]["call"]
+        self.assertEqual((call["talkgroup_alias"], call["talkgroup_tag"], call["source_alias"]), ("Fire Dispatch", "F", "Engine 5"))
+
+    def test_upload_and_mqtt_settings_hide_secrets(self):
+        self.addCleanup(self.post, {"uploads": [], "mqtt": {"enabled": False, "host": ""}})
+        code, r = self.post({"uploads": [{"type": "rdioscanner", "url": "http://rdio.lan", "system": "1", "api_key": "s3cret"}],
+                             "mqtt": {"enabled": True, "host": "broker.lan", "password": "pw"}})
+        self.assertEqual(code, 200)
+        shown = self.getj("/api/settings")
+        self.assertEqual((shown["uploads"][0]["api_key"], shown["mqtt"]["password"]), ("********", "********"))
+        self.assertEqual(r["settings"]["uploads"][0]["api_key"], "********")
+        self.assertEqual((self.saved()["uploads"][0]["api_key"], self.saved()["mqtt"]["password"]), ("s3cret", "pw"))
+        code, _ = self.post({"uploads": shown["uploads"], "mqtt": shown["mqtt"]})      # saving the page back keeps them
+        self.assertEqual((code, self.saved()["uploads"][0]["api_key"], self.saved()["mqtt"]["password"]), (200, "s3cret", "pw"))
+        code, r = self.post({"uploads": [{"type": "openmhz", "system": "x"}]})
+        self.assertEqual(code, 400)
+        self.assertIn("API key", r["error"])
+        self.assertEqual(self.post({"mqtt": {"enabled": True, "host": ""}})[0], 400)
+        self.assertEqual(self.getj("/api/uploads"), {"recent": [], "queued": 0})
+
+    def test_trunked_systems_settings(self):
+        self.addCleanup(self.post, {"trunked_systems": [], "conventional_enabled": True})
+        t3 = {"name": "T3", "protocol": "dmr", "device": "1", "frequency": "456.31875M"}
+        code, r = self.post({"trunked_systems": [t3]})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.saved()["trunked_systems"][0]["frequency"], "456.31875M")
+        code, r = self.post({"trunked_systems": [dict(t3, device="0")]})              # the conventional dongle
+        self.assertEqual(code, 400)
+        self.assertIn("conventional channels", r["error"])
+        self.assertEqual(self.post({"device_index": 1})[0], 400)                       # moving conventional onto it
+        self.addCleanup(self.post, {"device_index": 0})
+        self.assertEqual(self.post({"device_index": "a b"})[0], 400)                   # neither index nor serial
+        self.assertEqual(self.post({"device_index": "KRB3LPDA"})[0], 200)              # a dongle's text serial
+        self.assertEqual(self.saved()["device_index"], "KRB3LPDA")
+        self.assertEqual(self.post({"device_index": 0})[0], 200)
+        code, _ = self.post({"conventional_enabled": False, "trunked_systems": [dict(t3, device="0")]})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.post({"conventional_enabled": True})[0], 400)            # would collide again
+        st = self.getj("/api/status")
+        self.assertEqual((st["conventional"], type(st["trunked"])), (False, list))
+
+    def test_stats(self):
+        d = self.getj("/api/stats?days=1")
+        self.assertEqual((d["days"], d["totals"]["recordings"]), (1, 4))
+        self.assertEqual(sum(c["recordings"] for c in d["channels"]), 4)
+        self.assertEqual(self.getj("/api/stats?days=999")["days"], 90)
+        self.assertEqual(self.raw("GET", "/api/stats?days=x", body=None), 400)
+        self.assertEqual(self.getj("/api/stats?days=1&tz=240")["totals"]["recordings"], 4)
+        self.assertEqual(self.raw("GET", "/api/stats?days=1&tz=x", body=None), 400)
+
+    def test_metrics(self):
+        status, headers, body = self.get("/metrics")
+        text = body.decode()
+        self.assertTrue(headers["Content-Type"].startswith("text/plain; version=0.0.4"))
+        self.assertIn("# TYPE drm_start_time_seconds gauge", text)
+        self.assertIn("drm_upload_queue 0", text)
+        self.assertRegex(text, r'drm_capture_mode\{mode="[a-z]+"\} 1')
+
     def test_logs_api(self):
         self.assertIn("system", self.getj("/api/log_sources")["sources"])
         self.assertIsInstance(self.getj("/api/logs"), list)

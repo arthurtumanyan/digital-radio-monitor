@@ -53,14 +53,17 @@ streams never block other requests). Events, each with a JSON body:
 | `recording` | a finished recording is in the archive | same fields as an item of `/api/audio_files` |
 | `transcribing` | a transcription starts | `{url}` |
 | `transcript` | a transcription ends | `{url, text, alerts, emergency}` or `{url, error}` |
-| `alert` | emergency keywords were found | `{file, text, keywords, timestamp}` |
+| `alert` | emergency keywords were found, or an alert rule matched | `{file, text, keywords, timestamp, rule, tone, call}` (`rule` is `null` for emergency keywords) |
 | `taps` | every 0.5 s while a listening tap is open | same list as `taps` in `/api/status` |
 | `live_transcript` | an utterance heard on a recording channel was transcribed | `{channel, time, duration, text, keywords, emergency}` (`time` is UTC) |
 
 A slow client loses events rather than slowing the server; the browser reconnects by itself and reloads lists
 from the REST API.
 
-`GET /api/audio_files` also accepts `emergency=1` (only recordings whose transcript matched a keyword).
+`GET /api/audio_files` also accepts `emergency=1` (only recordings whose transcript matched a keyword). Each item
+carries `call`, the content of its `.call.json` in call mode (`null` for slices), and the list can be filtered on
+it: `talkgroup=<id>`, `source=<id>`, `encrypted=1` and `call_emergency=1` (the radio's emergency flag, not a
+keyword). Filters combine with each other, with `frequency` and with `search`.
 `GET /api/transcribe/status` returns `segments` (`[{start, end, text}]`, seconds) when the engine reports timing
 (Whisper does; OhanASR returns plain text).
 
@@ -77,6 +80,21 @@ Initial boot states are derived from Environment Variables, which are then saved
 - **`archive_dir`**: The physical storage location for recordings.
 - **`file_size_limit_mb`**: Maximum WAV chunk size before the decoder is restarted and the file is rotated (default `5.0` MB).
 - **`file_max_age_minutes`**: Maximum age of a WAV chunk before it is rotated even if it is smaller than the size limit (default `15`, `0` disables).
+- **`retention_days`**, **`retention_max_gb`**: Every 10 minutes recordings older than `retention_days` are deleted,
+  then the oldest ones until the archive (with transcripts and call metadata) is under `retention_max_gb`. `0`
+  switches a limit off (default: keep everything). Deletions are logged and removed from MongoDB.
+- **`recording_mode`**: `slices` (default) cuts each channel into files by size and age; `calls` writes one file
+  per call with its talkgroup, radio ID and flags. See [Per-call recording](#per-call-recording).
+- **`min_call_seconds`**: Call mode only. Calls shorter than this are deleted (default `1`).
+- **`max_call_seconds`**: Call mode only. Longer calls are split into parts of this length (default `0`, never).
+- **`keep_encrypted_calls`**: Call mode only. `false` deletes calls the decoder marks encrypted and only logs them
+  (default `true`).
+- **`record_unknown_talkgroups`**: Call mode only. `false` records only talkgroups in the talkgroup list
+  (default `true`). See [Talkgroups and radio IDs](#talkgroups-and-radio-ids).
+- **`alert_rules`**: List of alert rules, see [Alert rules](#alert-rules).
+- **`trunked_systems`**, **`conventional_enabled`**: Trunked systems and scan lists on their own RTL-SDRs, and whether
+  the conventional channels run; see [Trunked systems and scan lists](#trunked-systems-and-scan-lists).
+- **`uploads`**, **`mqtt`**: Where finished calls go, see [Uploads, MQTT and the call script](#uploads-mqtt-and-the-call-script).
 - **`stt_language`**: Language code of the recorded speech (default `hy`, Armenian).
 - **`stt_engine`**: `auto` (default), `ohanasr` or `whisper`. See *Speech-to-Text* below.
 - **`stt_mode`**: Whisper model tier — `budget` (small/CPU) or `performance` (large-v3/CUDA). Only used by the Whisper engine.
@@ -95,6 +113,137 @@ To provide a smooth user experience, changing SDR settings via the UI *does not*
 - `server/runner.py` runs a background tracking loop that monitors the `mtime` (last modified time) of `settings.json`.
 - If a modification is detected, `runner.py` parses the JSON. If radio parameters or `decoder_mode` changed, it cleanly kills the active `dsd-fme` binary and restarts it with the new arguments.
 - New recordings include the selected decoder token in the filename, for example `voice-436.3250M-dmr_inv-48K-...mp3`.
+
+### Per-call recording
+With `recording_mode` set to `calls`, each channel's dsd-fme runs with `-P` (a WAV per call and slot, 8 kHz) and
+`-J` (an event log line per finished call) into `runtime/calls/<channel>/` under `ROOT_DIR`, and keeps running;
+there is no size or age rotation. When dsd-fme closes a call it names the file after the call's system, talkgroup
+and source; the runner then reads the matching event log line (encryption, algorithm and key ID, emergency, group or
+private, slot, colour code / NAC / RAN, talker alias, GPS) and archives the call as
+`voice-<freq>-<mode>-8K-<start>-<end>-<talkgroup>_<source>.mp3` with its metadata next to it in
+`<file>.call.json`:
+
+```json
+{"frequency": "446.2250M", "decoder_mode": "dmr", "protocol": "DMR", "system_id": "DMR_CC_1",
+ "talkgroup": 9, "source": 2501234, "call_type": "group", "slot": 2, "encrypted": false, "algorithm": null,
+ "key_id": null, "emergency": false, "color_code": 1, "nac": null, "ran": null, "talkgroup_name": null,
+ "talker_alias": null, "gps": null, "start": 1797851175, "end": 1797851177, "duration": 1.5,
+ "event_matched": true}
+```
+
+- A call ends when the radio stops transmitting: dsd-fme loses sync and closes the file. With a channel squelch,
+  the gate's 1.5 s hang time gives the decoder the noise it needs to notice.
+- `start`/`end` are Unix times; `end` is when dsd-fme last saw the call, `start` is `end` minus the audio length.
+  Parts of a split call carry `part` and `parts`.
+- `event_matched` is `false` when no event line matched the file (for example a call still open when the decoder
+  was stopped); talkgroup and source are then what the file name holds, `0` when dsd-fme had none.
+- The `slot` is only known when dsd-fme wrote it: calls that end by loss of signal have none.
+- Live listening and the live transcript follow the call file being written. On a TDMA channel the two slots have
+  their own files; the one written last is heard.
+- Changing `recording_mode` restarts the decoders.
+
+### Talkgroups and radio IDs
+`talkgroups.json` in `ROOT_DIR` holds two lists: talkgroups (`id`, `name`, `description`, `tag`, `category`,
+`mode`, `priority`, `record`) and radio IDs (`id`, `name`, `tag`). They name calls in the web UI and API (each
+recording's `call` gains `talkgroup_alias`, `talkgroup_tag`, `talkgroup_category`, `source_alias`, `source_tag`
+from the current lists, so renaming a talkgroup also renames its old calls) and decide what is recorded: a call to a
+talkgroup with `record: false` is deleted as soon as it ends, and with `record_unknown_talkgroups` off so is a call
+to any talkgroup not in the list. Edit them on the Talkgroups page or through the API:
+
+| Request | Answer |
+|---------|--------|
+| `GET /api/talkgroups?kind=talkgroups\|radio_ids&q=&offset=&limit=` | `{kind, total, items, record_unknown}`; `q` matches ID, name, tag, category; `limit` at most 500 |
+| `POST /api/talkgroups` `{"kind", "upsert": [items], "delete": [ids]}` | adds rows, updates the given fields of existing rows, deletes IDs |
+| `POST /api/talkgroups/import` `{"kind", "csv": "<file text>", "replace": false}` | `{imported, total}`; merges by ID, or replaces the list |
+| `GET /api/talkgroups/export?kind=` | CSV: trunk-recorder's talkgroup format, or `id,name` unit tags for radio IDs |
+
+Import reads dsd-fme `group.csv` (`DEC,Mode,Name,Tag`; mode `B` = not recorded), trunk-recorder and RadioReference
+talkgroup CSVs (by their header names; priority `-1` = not recorded) and header-less `id,name[,tag]` files such as
+trunk-recorder unit tags. Numeric IDs are stored as numbers, matching the call metadata.
+
+### Alert rules
+Besides the emergency keywords, `alert_rules` raises alerts for chosen calls. A rule is
+`{"name", "talkgroups": [ids], "sources": [ids], "tags": [talkgroup tags or categories], "emergency": bool,
+"encrypted": bool, "keywords": [words], "tone": "beep|double|triple|siren|none", "webhook": bool, "enabled": bool}`;
+it fires when a call meets every condition it sets (any listed talkgroup, any listed radio ID, any listed tag; the
+radio's emergency flag; encryption; any listed word in the transcript). A rule without words fires as soon as the
+call is archived; a rule with words fires when the call is transcribed, so it needs speech-to-text. Talkgroup, radio,
+tag and flag conditions need call metadata (`recording_mode` `calls`); a words-only rule works on every recording. A
+rule with no condition is refused (HTTP 400). Each alert goes to the alert list and the `alert` event with `rule`,
+`tone` and the recording's `call`, and, unless `webhook` is `false`, to the webhook as
+`{"event": "rule", "rule", "file", "text", "keywords", "timestamp", "tone", "call"}` (`text` is the transcript for
+rules with words, a one-line call summary otherwise). In the browser, alert sounds and desktop notifications are
+switched on per browser in the Alerts panel; the rule's tone is played.
+
+### Trunked systems and scan lists
+Each entry of `trunked_systems` runs its own dsd-fme on its own RTL-SDR, reading the dongle directly so that dsd-fme
+can retune it:
+
+```json
+{"name": "Yerevan T3", "enabled": true, "mode": "trunk", "protocol": "dmr", "device": "1",
+ "frequency": "456.31875M", "gain": 0, "ppm": 0, "bandwidth": 12, "squelch": 0, "hangtime": 1,
+ "private_calls": true, "data_calls": false,
+ "channel_map": [{"channel": 999, "frequency": "456.31875M"}, {"channel": 36, "frequency": "455.75625M"}]}
+```
+
+- `mode` `trunk` (`-T`): dsd-fme decodes the control channel at `frequency` and follows each voice grant. `scan`
+  (`-Y`): it steps through the channel map's frequencies and stops on a frame sync, for conventional channels that
+  do not fit in one capture.
+- `protocol`: `dmr` (Tier III, Capacity Plus, Connect Plus, Hytera XPT; `-fs`), `p25` (Phase 1 and 2, `-ft`, no map
+  needed), `nxdn48` (`-fi`), `nxdn96` (`-fn`), `edacs` (`-fh`), `edacs_ea` (`-fH`). NXDN and EDACS need a channel map;
+  for DMR it is recommended (Tier III: logical channel numbers from the log, control channel first as `999`;
+  Capacity Plus and XPT: LSN).
+- `device`: RTL-SDR index or its serial (text serials such as a KerberosSDR's `KRB3LPDA` are looked up among the
+  connected dongles; `device_index` takes a serial the same way). Use the same form everywhere for one dongle, since
+  the checks compare them as written. No two enabled systems may share one, nor share the conventional
+  channels' `device_index` while `conventional_enabled` is on (HTTP 400). Set `conventional_enabled` to `false` to give
+  every dongle to systems.
+- The talkgroup list is passed as `-G` (`B` for talkgroups not recorded, which dsd-fme also does not follow); with
+  `record_unknown_talkgroups` off, `-W` makes it an allow list. Changing a system or the talkgroup list restarts the
+  systems.
+- Calls are always one file per call (the `recording_mode` setting is for the conventional channels); their
+  metadata carries `system`. `frequency` (and the file name) is the channel the call was on when the dsd-fme
+  build writes it to the event log (`Freq: ... MHz;`), and the system's `frequency` otherwise. `/api/status` lists
+  running systems in `trunked`; live listening uses the label `trunk:<name>`.
+- Every switch was checked against the pinned dsd-fme build, but following a real system has to be tried on air.
+
+### Statistics
+`GET /api/stats?days=1..90` (default 7, cached for 60 s) summarises the recordings whose files are from the period:
+`totals` (`recordings`, `calls` with a talkgroup, `seconds` of audio, `encrypted`, `radio_emergencies`,
+`keyword_alerts`), the 20 busiest `talkgroups` and `sources` (calls, seconds, current names), `channels` (recordings,
+seconds and `occupancy`, the share of the period with recorded audio, per frequency or trunked system), `by_hour`
+(24 counts by hour of the start) and `by_day`, in the time zone `tz` gives (minutes east of UTC; the Statistics page sends the browser's, otherwise the server's `TZ`). The Statistics page shows them; clicking a talkgroup lists its
+calls.
+
+### Prometheus metrics
+`GET /metrics` returns Prometheus text. Gauges: `drm_start_time_seconds`, `drm_capture_mode{mode}`, per channel
+(`frequency`, `decoder_mode` labels) `drm_channel_up`, `drm_channel_level_db`, `drm_channel_noise_db`,
+`drm_channel_squelch_open`, `drm_channel_realtime_ratio`, `drm_channel_dropped_chunks_total`, per trunked system
+`drm_trunk_up{system,protocol}`, and `drm_upload_queue`. Counters since the server started: `drm_recordings_total`,
+`drm_calls_total{system}` and `drm_call_seconds_total{system}` (`conventional` for channels), `drm_alerts_total{rule}`
+(`keyword` for emergency words in transcripts) and `drm_uploads_total{target,result}`. With login on, scrape it with
+one of the `API_TOKENS` (`authorization: {credentials: <token>}` in the Prometheus job).
+
+### Uploads, MQTT and the call script
+Each finished call (call mode; time slices are never sent) goes to every enabled entry of `uploads` whose
+talkgroup filter it passes: `{"type": "rdioscanner|openmhz|broadcastify", "enabled", "url", "system", "api_key",
+"allow": [patterns], "deny": [patterns]}`. Patterns are talkgroups or shell-style globs (`9*`); an empty `allow`
+means every talkgroup. One background worker sends them with up to 3 tries (10 s, then 20 s apart); results are at
+`GET /api/uploads` (`{recent, queued}`) and in the log.
+
+| Service | Request | Fields |
+|---------|---------|--------|
+| Rdio Scanner | `POST <url>/api/call-upload` | `key, system, talkgroup, dateTime (RFC 3339), frequency (Hz), source, sources, talkgroupLabel, talkgroupTag, talkgroupGroup, audio, audioName, audioType` (the archived MP3) |
+| OpenMHz | `POST <url>/<system>/upload` (default url `https://api.openmhz.com`) | `api_key, talkgroup_num, freq, start_time, stop_time, call_length, emergency, error_count, spike_count, source_list, patch_list, call` (M4A) |
+| Broadcastify Calls | `POST <url>` (default `https://api.broadcastify.com/call-upload`), then `PUT` the audio to the URL it answers | `apiKey, systemId, tg, src, srcId_alias, freq (MHz), ts, callDuration, enc=m4a` |
+
+`mqtt` (`{"enabled", "host", "port", "topic", "username", "password"}`) publishes JSON with QoS 0: `<topic>/call` for
+every call (its metadata, `file` and `frequency`), `<topic>/alert` for every alert and `<topic>/status` (retained)
+every 30 s. API keys and the MQTT password are stored in `settings.json` but `GET /api/settings` shows them as
+`********`; sending that value back keeps the stored one.
+
+`CALL_SCRIPT` (environment variable only, never settable from the web UI) names a program run after each finished
+call with two arguments: the recording and its `.call.json`. A non-zero exit is logged.
 
 ### Settings API Security
 Only explicitly allowed settings keys are accepted by `POST /api/settings`. Unknown keys are rejected with a server-side warning and not persisted. The allowlist is defined in `_ALLOWED_SETTINGS_KEYS` in `server.py`.
@@ -192,6 +341,7 @@ Audio files are served with full HTTP Range header support (RFC 7233 / `206 Part
 - **`/api/fs` path traversal protection**: The directory browser endpoint only allows browsing paths inside `ROOT_DIR`. Requests for paths outside this root return HTTP 403.
 - **`/api/env` allowlist**: Only the following project-relevant environment variables are returned to the browser: `FREQ`, `GAIN`, `PPM`, `BANDWIDTH`, `SQUELCH_RMS`, `INDEX`, `DECODER_MODE`, `STT_MODE`, `STT_LANGUAGE`, `STT_ENGINE`, `PORT`, `PAGE_SIZE`, `EMERGENCY_KEYWORDS`, `TERM`, `TZ`. Connection strings, tokens, and system variables are never exposed.
 - **MongoDB**: Port 27017 is **not** exposed to the host. The `dsd-server` container reaches MongoDB via the `mongo` service name on the internal Docker network.
+- **Login**: with `ACCESS_PASSWORD` or `API_TOKENS` set, every `/api/*` route except `/api/auth` and `/api/login`, `/metrics` and audio files need a session cookie (`drm_session`, HttpOnly, SameSite=Strict, 30 days) or a bearer token. Five failed sign-ins from one address in five minutes return HTTP 429 until the five minutes pass. Sessions live in memory, so a restart signs everyone out.
 - **No `GIT_SSL_NO_VERIFY`**: TLS certificate verification is not disabled in the runtime image.
 
 ## Environment Variables Reference
@@ -207,6 +357,9 @@ If running via Docker, provide these in your `docker run --env` arguments:
 * `HF_TOKEN`: Hugging Face read token, used only by `scripts/fetch-stt-model.sh`.
 * `DECODER_MODE`: Boot fallback for the digital voice decoder mode if `settings.json` is missing.
 * `FREQ`, `GAIN`, `INDEX`, `PPM`: Boot fallback defaults for the RTL-SDR if `settings.json` is missing.
+* `ACCESS_PASSWORD`: Password the web UI asks for; unset means no login. See the README section "Password and API tokens".
+* `API_TOKENS`: Comma-separated bearer tokens for scripts and Prometheus (`Authorization: Bearer <token>`).
+* `CALL_SCRIPT`: Program run after each finished call (call mode) with the recording and its `.call.json`.
 * `TZ`: Container timezone (default `UTC`). It also names the dated archive folders; with Docker Compose set it in a `.env` file next to the compose file.
 
 ## Dependency Versions
@@ -224,7 +377,7 @@ python3 -m pip install soundfile
 python3 -m unittest discover -s tests
 ```
 The unit tests use stand-ins for the OhanASR loader and `faster-whisper`, so no model download is needed; they
-need `ffmpeg` on the `PATH`. `test_runner.sh` builds the Docker image and checks the running server.
+need `ffmpeg` on the `PATH`. `test_runner.sh` builds the Docker image and checks the running server on host port 18081 (`TEST_PORT=...` to change it).
 
 The Dockerfile also installs these via `pip3` directly during the image build.
 
