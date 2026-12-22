@@ -47,17 +47,13 @@ class Counters:
 
 def render(counters, status, upload_totals, upload_queue, started):
     """The whole /metrics body. status is status_snapshot(); upload_totals maps (target, ok) to a count."""
-    out = []
-    seen = set()
+    families = {}                       # name -> header lines + samples; the format wants each family together
 
     def sample(name, kind, help_text, labels, value):
         if value is None:
             return
-        if name not in seen:
-            seen.add(name)
-            out.append(f"# HELP {name} {help_text}")
-            out.append(f"# TYPE {name} {kind}")
-        out.append(f"{name}{_labels(labels)} {_number(value)}")
+        lines = families.setdefault(name, [f"# HELP {name} {help_text}", f"# TYPE {name} {kind}"])
+        lines.append(f"{name}{_labels(labels)} {_number(value)}")
 
     sample("drm_start_time_seconds", "gauge", "Unix time the server started.", None, started)
     sample("drm_capture_mode", "gauge", "Capture mode in use (1 for the current one).", {"mode": status.get("mode")}, 1)
@@ -78,5 +74,5 @@ def render(counters, status, upload_totals, upload_queue, started):
         sample("drm_uploads_total", "counter", "Finished uploads by target and result.",
                {"target": target, "result": "ok" if ok else "failed"}, value)
     sample("drm_upload_queue", "gauge", "Uploads waiting to be sent.", None, upload_queue)
-    return "\n".join(out) + "\n"
+    return "\n".join(line for lines in families.values() for line in lines) + "\n"
 
