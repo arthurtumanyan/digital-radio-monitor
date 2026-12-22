@@ -79,6 +79,8 @@ the same as in single-channel mode.
   disabled the SDR is not started.
 - **Failover**: an invalid list, or missing `csdr`/`rtl_sdr`, falls back to single-channel recording on the first
   channel.
+- **Watchdog**: a channel that keeps dropping IQ (over 1000 chunks a minute for two minutes, after the first two
+  minutes) restarts the capture; the log names the channel.
 - **Per channel**: decoder mode, fine tune (Hz), **bandwidth** (8/12/16/24 kHz channel filter, default 12) and **squelch** (dB, empty = off). Squelch gates what is
   sent to the decoder (0.5 s pre-roll, 1.5 s hang), saves CPU on quiet channels, and changes apply without a restart. The
   live level, noise floor and gate state are shown on each channel card and under each channel row in Settings.

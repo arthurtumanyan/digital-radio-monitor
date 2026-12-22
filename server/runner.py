@@ -19,6 +19,11 @@ from channelizer import (
 
 log = logging.getLogger("dsd-runner")
 
+# A channel whose chain drops more IQ chunks than this each minute, for STALL_MINUTES minutes in a row after the
+# first two minutes (start-up drops are normal), has fallen behind for good; the capture is restarted.
+STALL_DROPS_PER_MIN = 1000
+STALL_MINUTES = 2
+
 DECODER_MODES = {
     "auto": {
         "label": "Auto (DMR/P25)",
@@ -721,6 +726,15 @@ class DSDRunner:
         t.start()
 
     @staticmethod
+    def _behind(lag, drops, prev_drops, warm):
+        """One minute's watchdog step: (new lag counts per channel, channels behind for STALL_MINUTES)."""
+        new_lag = {}
+        for freq, n in drops.items():
+            heavy = warm and n - prev_drops.get(freq, n) > STALL_DROPS_PER_MIN
+            new_lag[freq] = lag.get(freq, 0) + 1 if heavy else 0
+        return new_lag, [freq for freq, k in new_lag.items() if k >= STALL_MINUTES]
+
+    @staticmethod
     def _multi_cfg(s):
         """What forces a capture restart. squelch_db is excluded: it is applied live (see _apply_squelch)."""
         chans = [{k: v for k, v in c.items() if k != "squelch_db"} if isinstance(c, dict) else c
@@ -792,6 +806,7 @@ class DSDRunner:
                                "channels": {f.ch["freq"]: f for f in feeds}}
                 self._capture = (source, plan["center_hz"])
                 last_stat = started
+                lag, prev_drops = {}, {f.ch["freq"]: 0 for f in feeds}
                 while not self.kill_flag and reason is None:
                     time.sleep(1)
                     if not source.alive():
@@ -817,6 +832,11 @@ class DSDRunner:
                             for f in feeds)
                         log.info(f"chains: {stat}")
                         log_fn(f"[system] chains: {stat}")
+                        drops = {f.ch["freq"]: f.dropped for f in feeds}
+                        lag, stuck = self._behind(lag, drops, prev_drops, warm=up >= 120)
+                        prev_drops = drops
+                        if stuck:
+                            reason = f"{', '.join(stuck)} kept dropping IQ for {STALL_MINUTES} min"
             # Teardown: decoders finalize their files first, then chains and SDR stop.
             self.status = {"mode": "restarting", "channels": {}}
             self._capture = (None, None)
