@@ -46,7 +46,7 @@ A single page with no build step and no external assets (works offline on the lo
 - **Live transcript**: with *Live transcript* on (Settings, Speech Recognition), what the recording channels hear is
   cut into utterances and transcribed as it is said; lines with emergency keywords are marked at once. It uses the
   same engine as the recordings and goes before recordings waiting to be transcribed. Off by default because it
-  keeps the CPU busy; not available on ARM.
+  keeps the CPU busy; not available on 32-bit ARM.
 - **Talkgroups**: names, tags and categories for talkgroups and radio IDs, which talkgroups are recorded, CSV
   import (dsd-fme `group.csv`, trunk-recorder, RadioReference, unit tags) and export.
 - **Scanner** (Monitor): plays new recordings one after another as they arrive, like a scanner: hold one
@@ -157,8 +157,10 @@ other languages use Whisper. To install OhanASR:
 3. `HF_TOKEN=<token> scripts/fetch-stt-model.sh hy` (downloads about 9 GB into `models/`)
 4. Rebuild the image: `docker compose up -d --build`
 
-On ARM, speech-to-text is disabled. faster-whisper needs CTranslate2 and onnxruntime, which publish no 32-bit ARM
-(armv7l / armhf) builds, so it cannot be installed on a 32-bit Raspberry Pi OS at all; a 64-bit OS is the minimum.
+On 64-bit ARM (aarch64, a Raspberry Pi 4 or 5 with a 64-bit OS) the image installs Whisper; OhanASR is left out
+there, since its float32 weights need about 9 GB of memory, so Armenian is transcribed with Whisper. On 32-bit ARM
+speech-to-text is disabled: faster-whisper needs CTranslate2 and onnxruntime, which publish no 32-bit ARM (armv7l /
+armhf) builds.
 
 The language and engine can be changed in the web UI under Settings, Speech Recognition. OhanASR is licensed
 CC BY-NC 4.0. See [Speech-to-Text](DOCUMENTATION.md#speech-to-text) for details.
