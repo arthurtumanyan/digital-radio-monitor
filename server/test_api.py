@@ -309,6 +309,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(sum(c["recordings"] for c in d["channels"]), 4)
         self.assertEqual(self.getj("/api/stats?days=999")["days"], 90)
         self.assertEqual(self.raw("GET", "/api/stats?days=x", body=None), 400)
+        self.assertEqual(self.getj("/api/stats?days=1&tz=240")["totals"]["recordings"], 4)
+        self.assertEqual(self.raw("GET", "/api/stats?days=1&tz=x", body=None), 400)
 
     def test_metrics(self):
         status, headers, body = self.get("/metrics")

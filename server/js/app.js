@@ -1071,7 +1071,8 @@ function bars(rows, label, value, text, onclick) {
 
 async function loadStats() {
   try {
-    const d = await api('/api/stats?days=' + $('st-days').value);
+    // tz: the hour and day charts follow this browser's clock, not the server's TZ
+    const d = await api(`/api/stats?days=${$('st-days').value}&tz=${-new Date().getTimezoneOffset()}`);
     const t = d.totals;
     const tile = (n, label) => el('div', { class: 'st-tile' }, el('strong', { text: String(n) }), el('span', { class: 'muted small', text: label }));
     $('st-tiles').replaceChildren(tile(t.recordings || 0, 'recordings'), tile(t.calls || 0, 'calls with a talkgroup'),

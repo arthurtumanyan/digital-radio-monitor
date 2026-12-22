@@ -1,7 +1,7 @@
 """Recording statistics for the Statistics page: totals, busiest talkgroups and radios, channel occupancy, calls by
 hour of day and by day. Works on recording items as the API lists them (parse_filename output)."""
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 TOP = 20
 
@@ -16,8 +16,9 @@ def _seconds(item):
         return 0.0
 
 
-def summarize(items, days):
-    """items: recordings within the period; days: its length, for occupancy."""
+def summarize(items, days, utc_offset_min=None):
+    """items: recordings within the period; days: its length, for occupancy. utc_offset_min puts the by-hour and
+    by-day counts in the viewer's time zone (minutes east of UTC); None keeps the server's."""
     totals = Counter()
     by_tg, by_src, by_chan = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     tg_alias, src_alias = {}, {}
@@ -33,6 +34,8 @@ def summarize(items, days):
         by_chan[chan]["seconds"] += secs
         try:
             start = datetime.fromisoformat(it["start"])
+            if utc_offset_min is not None:
+                start = datetime.fromtimestamp(start.timestamp(), timezone(timedelta(minutes=utc_offset_min)))
             by_hour[start.hour] += 1
             by_day[start.date().isoformat()] += 1
         except (KeyError, TypeError, ValueError):

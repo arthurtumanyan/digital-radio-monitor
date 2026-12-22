@@ -1459,14 +1459,17 @@ class Server(http.server.SimpleHTTPRequestHandler):
     _stats_lock = threading.Lock()
 
     def _api_stats(self, qs):
-        """?days=1..90 (default 7). Recordings are picked by file time; results are cached for 60 s."""
+        """?days=1..90 (default 7)&tz=<minutes east of UTC, the viewer's>. Recordings are picked by file time; results
+        are cached for 60 s."""
         try:
             days = min(90, max(1, int(qs.get("days", ["7"])[0])))
+            tz = qs.get("tz", [None])[0]
+            tz = None if tz in (None, "") else max(-14 * 60, min(14 * 60, int(tz)))
         except ValueError:
-            self._json(400, {"error": "days must be a number"}); return
+            self._json(400, {"error": "days and tz must be numbers"}); return
         cls = type(self)
         with cls._stats_lock:
-            hit = cls._stats_cache.get(days)
+            hit = cls._stats_cache.get((days, tz))
             if hit and time.time() - hit[0] < 60:
                 self._json(200, hit[1]); return
             since = time.time() - days * 86400
@@ -1478,8 +1481,8 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 except OSError:
                     continue
                 items.append(parse_filename(path))
-            data = stats.summarize(items, days)
-            cls._stats_cache[days] = (time.time(), data)
+            data = stats.summarize(items, days, tz)
+            cls._stats_cache[(days, tz)] = (time.time(), data)
         self._json(200, data)
 
     # ── API: talkgroup and radio ID lists ─────────────────────────────────────

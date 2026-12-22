@@ -212,7 +212,7 @@ can retune it:
 `totals` (`recordings`, `calls` with a talkgroup, `seconds` of audio, `encrypted`, `radio_emergencies`,
 `keyword_alerts`), the 20 busiest `talkgroups` and `sources` (calls, seconds, current names), `channels` (recordings,
 seconds and `occupancy`, the share of the period with recorded audio, per frequency or trunked system), `by_hour`
-(24 counts by local hour of the start) and `by_day`. The Statistics page shows them; clicking a talkgroup lists its
+(24 counts by hour of the start) and `by_day`, in the time zone `tz` gives (minutes east of UTC; the Statistics page sends the browser's, otherwise the server's `TZ`). The Statistics page shows them; clicking a talkgroup lists its
 calls.
 
 ### Prometheus metrics

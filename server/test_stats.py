@@ -1,4 +1,6 @@
 """Statistics summary. Run from server/:  python3 -m unittest test_stats"""
+import os
+import time
 import unittest
 
 import stats
@@ -30,6 +32,18 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual((chans["446.3000M"]["seconds"], chans["446.3000M"]["occupancy"]), (900.0, 1.04))
         self.assertEqual((d["by_hour"][10], d["by_hour"][22], sum(d["by_hour"])), (2, 2, 4))
         self.assertEqual(d["by_day"], [{"day": "2026-12-20", "recordings": 2}, {"day": "2026-12-21", "recordings": 2}])
+
+    def test_viewer_time_zone(self):
+        # The server keeps recordings in its own time (UTC here); a viewer in Yerevan (UTC+4) sees their hours.
+        saved = os.environ.get("TZ")
+        os.environ["TZ"] = "UTC"; time.tzset()
+        self.addCleanup(lambda: (os.environ.__setitem__("TZ", saved) if saved else os.environ.pop("TZ", None), time.tzset()))
+        items = [rec("446.0000M", "2026-12-21T22:00:00", "2026-12-21T22:00:04"),
+                 rec("446.0000M", "2026-12-21T10:00:00", "2026-12-21T10:00:04")]
+        d = stats.summarize(items, 1, 240)
+        self.assertEqual((d["by_hour"][2], d["by_hour"][14], sum(d["by_hour"])), (1, 1, 2))
+        self.assertEqual(d["by_day"], [{"day": "2026-12-21", "recordings": 1}, {"day": "2026-12-22", "recordings": 1}])
+        self.assertEqual(stats.summarize(items, 1)["by_hour"][22], 1)        # no offset: the server's own hours
 
     def test_empty(self):
         d = stats.summarize([], 7)
