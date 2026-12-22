@@ -26,6 +26,7 @@ FIELD_RES = {
     "slot": re.compile(r"\bSlot (\d);"),
     "talkgroup_name": re.compile(r"\bTName:\s*(.*?);\s*Mode:"),
 }
+FREQ_RE = re.compile(r"\bFreq:\s*(\d+(?:\.\d+)?) MHz;")   # written by dsd-fme builds that log it when trunking or scanning
 WAV_HEADER_BYTES = 44
 EVENT_MATCH_WINDOW_S = 120
 
@@ -88,6 +89,8 @@ def parse_event_line(line):
         ev["color_code"] = int(ev["color_code"])
     if ev["ran"] is not None:
         ev["ran"] = int(ev["ran"])
+    freq = FREQ_RE.search(rest)
+    ev["frequency"] = f"{float(freq.group(1)):.4f}M" if freq else None
     return ev
 
 

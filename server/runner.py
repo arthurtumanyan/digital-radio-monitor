@@ -580,6 +580,7 @@ class DSDRunner:
         except (TypeError, ValueError):
             max_s = 0.0
         event = events.claim(info["talkgroup"], info["source"], info["time"]) if info["talkgroup"] is not None else None
+        freq = (event or {}).get("frequency") or freq    # the channel the call was on, when trunking or scanning
         end = info["time"] or int(time.time())
         start = end - duration
         meta = calls.call_metadata(info, event, freq, decoder["file_token"], start, end)

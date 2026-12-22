@@ -67,6 +67,12 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(ev["encrypted"] and ev["emergency"])
         self.assertEqual((ev["algorithm"], ev["key_id"], ev["call_type"], ev["talkgroup_name"]), ("21", "01", "group", "Fire"))
 
+    def test_call_frequency(self):
+        # dsd-fme builds that log it add the frequency of each call when trunking or scanning
+        ev = calls.parse_event_line(DMR_LINE.replace("Slot 2;", "Freq: 322.800000 MHz; Slot 2;"))
+        self.assertEqual((ev["frequency"], ev["talkgroup"], ev["slot"]), ("322.8000M", 9, 2))
+        self.assertIsNone(calls.parse_event_line(DMR_LINE)["frequency"])
+
     def test_p25_nxdn_ysf_dpmr_events(self):
         p25 = calls.parse_event_line(P25_LINE)
         self.assertEqual((p25["protocol"], p25["talkgroup"], p25["nac"], p25["slot"]), ("P25p1", 100, "293", None))
@@ -184,14 +190,17 @@ class RunnerCallTests(unittest.TestCase):
         bindir = os.path.join(self.tmp, "bin")
         os.makedirs(bindir)
         fake = os.path.join(bindir, "dsd-fme")
-        line = DMR_LINE[20:DMR_LINE.index("Slot")].strip()
-        with open(fake, "w") as f:
-            f.write(FAKE_DSD.format(python=sys.executable, line=line))
-        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        self.write_fake(fake, DMR_LINE[20:DMR_LINE.index("Slot")].strip())
         path = os.environ.get("PATH", "")
         os.environ["PATH"] = bindir + os.pathsep + path
         self.addCleanup(os.environ.__setitem__, "PATH", path)
         self.archive = os.path.join(self.tmp, "voices")
+
+    @staticmethod
+    def write_fake(fake, line):
+        with open(fake, "w") as f:
+            f.write(FAKE_DSD.format(python=sys.executable, line=line))
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
 
     def runner(self, **extra):
         sf = os.path.join(self.tmp, "settings.json")
@@ -244,6 +253,15 @@ class RunnerCallTests(unittest.TestCase):
         self.assertTrue(seen_live and all(n.startswith("TEMP_") for n in seen_live))
         self.assertIsNone(r.current_wav("446.2250M"))
         self.assertEqual(os.listdir(r._call_dir("446.2250M")), ["events.log"])   # empty TEMP_ file removed
+
+    def test_scanned_call_takes_its_own_frequency(self):
+        line = DMR_LINE[20:DMR_LINE.index("Slot")].strip() + " Freq: 322.800000 MHz;"
+        self.write_fake(os.path.join(self.tmp, "bin", "dsd-fme"), line)
+        r = self.runner()
+        self.record(r, lambda: any(load(p)["talkgroup"] == 9 for p in self.archived(".call.json")))
+        m = next(load(p) for p in self.archived(".call.json") if load(p)["talkgroup"] == 9)
+        self.assertEqual(m["frequency"], "322.8000M")
+        self.assertTrue(any(os.path.basename(p).startswith("voice-322.8000M-") for p in self.archived(".call.json")))
 
     def test_encrypted_calls_can_be_dropped(self):
         r = self.runner(keep_encrypted_calls=False)
