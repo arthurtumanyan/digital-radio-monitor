@@ -588,6 +588,7 @@ class DSDRunner:
         who = f"TG {meta['talkgroup']} from {meta['source']}" if meta["talkgroup"] is not None else "unknown call"
         if duration < min_s:
             os.remove(path)
+            self.log_queue.append(f"[{freq}] Dropped a short call: {who} ({duration:.1f} s, minimum {min_s:g} s).")
             return
         if not self.lists.records(meta["talkgroup"], s.get("record_unknown_talkgroups", True)):
             os.remove(path)

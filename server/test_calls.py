@@ -230,6 +230,7 @@ class RunnerCallTests(unittest.TestCase):
         metas = [load(p) for p in self.archived(".call.json")]
         by_tg = {m["talkgroup"]: m for m in metas}
         self.assertEqual(set(by_tg), {9, 0})              # the 0.3 s call is under min_call_seconds
+        self.assertTrue(any("Dropped a short call" in l for l in r.log_queue))
         m = by_tg[9]
         self.assertEqual((m["source"], m["slot"], m["color_code"], m["protocol"]), (2501234, 2, 1, "DMR"))
         self.assertTrue(m["encrypted"] and m["emergency"] and m["event_matched"])
