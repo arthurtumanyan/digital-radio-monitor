@@ -131,8 +131,10 @@ sudo sysctl -p /etc/sysctl.d/90-digital-radio-monitor-pipes.conf
 
 ## DMR+ (repeater + direct mode) and the pinned dsd-fme
 
-The image builds dsd-fme pinned to the revision used by the OpenWebRX DMR+ setup (`MBELIB_REV` / `DSDFME_REV` in
-`Dockerfile`), with `patches/dsd-fme-dm-timeslot.patch` applied. The decoder mode `dmrplus`
+The image builds dsd-fme pinned in `Dockerfile` (`DSDFME_REPO` / `DSDFME_REV`, with `MBELIB_REV`): the upstream
+`audio_work` branch plus three fixes sent upstream (link control with a bad CRC no longer sets the talkgroup or radio
+ID, the event log gives each call's frequency when scanning or trunking, no ppm warning at 0), with
+`patches/dsd-fme-dm-timeslot.patch` applied. The decoder mode `dmrplus`
 ("DMR+") runs this build with `-fs`: repeater (BS) and simplex / direct-mode (MS/DM) DMR, with direct-mode calls marked
 `| DM TS1/TS2` in the channel log. Recordings use the `dmrplus` token (`voice-446.3000M-dmrplus-48K-...`). Use it for
 single-frequency (non-repeater) radios.

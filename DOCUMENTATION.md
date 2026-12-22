@@ -202,9 +202,9 @@ can retune it:
   `record_unknown_talkgroups` off, `-W` makes it an allow list. Changing a system or the talkgroup list restarts the
   systems.
 - Calls are always one file per call (the `recording_mode` setting is for the conventional channels); their
-  metadata carries `system`. `frequency` (and the file name) is the channel the call was on when the dsd-fme
-  build writes it to the event log (`Freq: ... MHz;`), and the system's `frequency` otherwise. `/api/status` lists
-  running systems in `trunked`; live listening uses the label `trunk:<name>`.
+  metadata carries `system`. `frequency` (and the file name) is the channel the call was on, which the pinned dsd-fme
+  build writes to the event log (`Freq: ... MHz;`); with another dsd-fme build, the system's `frequency`.
+  `/api/status` lists running systems in `trunked`; live listening uses the label `trunk:<name>`.
 - Every switch was checked against the pinned dsd-fme build, but following a real system has to be tried on air.
 
 ### Statistics
