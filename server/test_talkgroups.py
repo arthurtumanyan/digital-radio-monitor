@@ -78,6 +78,16 @@ class ListsTests(unittest.TestCase):
         with self.assertRaises(talkgroups.ListError):
             a.change("talkgroups", upsert=[{"id": " "}])
 
+    def test_saves_in_one_mtime_tick_are_seen(self):
+        # Coarse filesystem clocks (seen on a Raspberry Pi) give two quick saves the same mtime.
+        a, b = talkgroups.Lists(self.path), talkgroups.Lists(self.path)
+        a.change("talkgroups", upsert=[{"id": 100, "name": "A"}])
+        os.utime(self.path, ns=(1_000_000_000, 1_000_000_000))
+        self.assertEqual(b.get("talkgroups", 100)["name"], "A")
+        a.change("talkgroups", upsert=[{"id": 100, "name": "B"}])           # same size, same mtime after utime
+        os.utime(self.path, ns=(1_000_000_000, 1_000_000_000))
+        self.assertEqual(b.get("talkgroups", 100)["name"], "B")
+
     def test_record_rules(self):
         l = talkgroups.Lists(self.path)
         l.change("talkgroups", upsert=talkgroups.parse_csv("talkgroups", DSD_FME))

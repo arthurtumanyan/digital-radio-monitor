@@ -636,7 +636,7 @@ class DSDRunner:
             self._trunk_error = str(e)
         else:
             self._trunk_error = None
-        key = (json.dumps(systems, sort_keys=True), self.lists.mtime(), s.get("record_unknown_talkgroups", True))
+        key = (json.dumps(systems, sort_keys=True), self.lists.version(), s.get("record_unknown_talkgroups", True))
         return systems, s.get("record_unknown_talkgroups", True), key
 
     def _trunk_supervisor(self):

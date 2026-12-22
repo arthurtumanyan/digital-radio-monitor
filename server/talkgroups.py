@@ -109,21 +109,20 @@ def to_csv(kind, items):
 
 
 class Lists:
-    """talkgroups.json, cached by mtime so the runner and the server see each other's changes."""
+    """talkgroups.json, cached by file version so the runner and the server see each other's changes."""
 
     def __init__(self, path):
         self.path = path
         self._lock = threading.Lock()
-        self._mtime = None
+        self._version = None
         self._data = {k: {} for k in KINDS}
 
     def _load(self):
-        try:
-            mt = os.path.getmtime(self.path)
-        except OSError:
-            self._mtime, self._data = None, {k: {} for k in KINDS}
+        mt = self.version()
+        if mt is None:
+            self._version, self._data = None, {k: {} for k in KINDS}
             return
-        if mt == self._mtime:
+        if mt == self._version:
             return
         try:
             with open(self.path, encoding="utf-8") as f:
@@ -139,20 +138,23 @@ class Lists:
                 except ListError:
                     continue
                 data[kind][c["id"]] = c
-        self._mtime, self._data = mt, data
+        self._version, self._data = mt, data
 
     def _save(self):
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({k: list(self._data[k].values()) for k in KINDS}, f, indent=1)
         os.replace(tmp, self.path)
-        self._mtime = os.path.getmtime(self.path)
+        self._version = self.version()
 
-    def mtime(self):
+    def version(self):
+        """Changes with every save: each save replaces the file (new inode), and the inode, nanosecond mtime and
+        size together tell two saves apart even when they land in the same mtime tick."""
         try:
-            return os.path.getmtime(self.path)
+            st = os.stat(self.path)
         except OSError:
             return None
+        return st.st_ino, st.st_mtime_ns, st.st_size
 
     def items(self, kind):
         with self._lock:
