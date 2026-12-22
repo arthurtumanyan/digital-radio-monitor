@@ -374,7 +374,7 @@ python3 -m pip install soundfile
 python3 -m unittest discover -s tests
 ```
 The unit tests use stand-ins for the OhanASR loader and `faster-whisper`, so no model download is needed; they
-need `ffmpeg` on the `PATH`. `test_runner.sh` builds the Docker image and checks the running server.
+need `ffmpeg` on the `PATH`. `test_runner.sh` builds the Docker image and checks the running server on host port 18081 (`TEST_PORT=...` to change it).
 
 The Dockerfile also installs these via `pip3` directly during the image build.
 

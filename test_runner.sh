@@ -3,7 +3,7 @@ set -e
 
 echo "=== DSD-FME Docker & Server Integration Test ==="
 
-PORT=8081
+PORT=${TEST_PORT:-18081}       # host port; set TEST_PORT=... when 18081 is taken
 CONTAINER="rtl_dsd_test"
 IMAGE="rtl_dsd_test_img"
 
@@ -19,7 +19,7 @@ docker build -t $IMAGE .
 
 echo "2. Starting detached container..."
 cleanup
-docker run --name $CONTAINER -e PORT=8080 -p $PORT:8080 $IMAGE
+docker run -d --name $CONTAINER -e PORT=8080 -p $PORT:8080 $IMAGE >/dev/null
 
 echo "3. Waiting for server to boot..."
 for i in {1..15}; do
