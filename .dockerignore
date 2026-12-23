@@ -1,4 +1,5 @@
 voices/
+mongo_data/
 build.log
 settings.json
 arrange_files.sh
