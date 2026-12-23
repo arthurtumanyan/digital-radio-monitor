@@ -253,7 +253,7 @@ The web UI maps `decoder_mode` to `dsd-fme` switches as follows:
 - `auto`: no explicit `-f*` switch; lets `dsd-fme` auto-detect DMR BS/MS and P25.
 - `legacy_auto`: `-fa`.
 - `dmr`: `-fs`.
-- `dmrplus`: `-fs` with the pinned, patched dsd-fme build (repeater and direct mode; recordings use the `dmrplus` token).
+- `dmrplus`: `-fs` with the pinned dsd-fme build (repeater and direct mode; recordings use the `dmrplus` token).
 - `dmr_inverted`: `-fs -xr`.
 - `nxdn48`: `-fi`.
 - `nxdn96`: `-fn`.

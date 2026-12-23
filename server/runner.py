@@ -45,8 +45,8 @@ DECODER_MODES = {
         "flags": ["-fs", "-xr"],
         "file_token": "dmr_inv",
     },
-    # Same DMR decoder (repeater BS + simplex MS/direct mode syncs) with the pinned/patched build from the
-    # OpenWebRX DMR+ setup; the console marks direct-mode calls "| DM TS1/TS2". Own file token so DM channels are findable.
+    # Same DMR decoder (repeater BS + simplex MS/direct mode syncs); the pinned dsd-fme build marks direct-mode calls
+    # "| DM TS1/TS2" on the console. Own file token so DM channels are findable.
     "dmrplus": {
         "label": "DMR+ (repeater + direct mode)",
         "flags": ["-fs"],

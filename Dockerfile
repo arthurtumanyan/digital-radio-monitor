@@ -22,23 +22,21 @@ RUN apt-get -qy update && apt-get -qy full-upgrade && \
 
 # ── dsd-fme (Digital Speech Decoder – Florida Man Edition) ────────────────────
 # Provides P25 Ph2, YSF, M17, EDACS, C4FM, NXDN, DMR stereo + direct mode, trunking, LRRP/GPS.
-# dsd-fme from arthurtumanyan/dsd-fme branch lc-crc-call-freq-ppm-fixes: upstream audio_work 58b6334 plus the
-# fixes sent upstream as lwvmobile/dsd-fme#388 (no TG or radio ID from link control with a bad CRC), #389 (call
-# frequency in the event log when scanning or trunking) and #390 (no ppm warning at 0), with patches/*.patch
-# (direct-mode timeslot). mbelib is linked in statically, so the image's own mbelib is not used.
+# dsd-fme from arthurtumanyan/dsd-fme, its default branch audio_work at 299c802, which is upstream audio_work with
+# lwvmobile/dsd-fme#388 (no TG or radio ID from link control with a bad CRC), #389 (call frequency in the event
+# log when scanning or trunking), #390 (no ppm warning at 0) and #391 (direct-mode timeslot in the sync line)
+# merged. mbelib is linked in statically, so the image's own mbelib is not used.
 ARG MBELIB_REV=30dc79074ca022366a27d705b8023011d9600339
 ARG DSDFME_REPO=arthurtumanyan/dsd-fme
-ARG DSDFME_REV=c93e36f36c0f2625fe1b0bc8e0b6d1c0d513f4fb
-COPY patches /tmp/patches
+ARG DSDFME_REV=299c80240d0d303c43a9fc66e9df3da4099777bc
 RUN cd /tmp && \
     curl -sfL https://codeload.github.com/lwvmobile/mbelib/tar.gz/$MBELIB_REV | tar xz && \
     curl -sfL https://codeload.github.com/$DSDFME_REPO/tar.gz/$DSDFME_REV | tar xz && \
-    for p in /tmp/patches/*.patch; do patch -d dsd-fme-$DSDFME_REV -p1 < "$p"; done && \
     cmake -S mbelib-$MBELIB_REV -B mbe -DCMAKE_BUILD_TYPE=Release && make -C mbe -j$(nproc) mbe-static && \
     cmake -S dsd-fme-$DSDFME_REV -B dsd -DCMAKE_BUILD_TYPE=Release \
         -DMBE_INCLUDE_DIR=/tmp/mbelib-$MBELIB_REV -DMBE_LIBRARY=/tmp/mbe/libmbe.a && \
     make -C dsd -j$(nproc) dsd-fme && install -m 755 dsd/dsd-fme /usr/local/bin/dsd-fme && \
-    cd /tmp && rm -rf mbe dsd mbelib-* dsd-fme-* patches
+    cd /tmp && rm -rf mbe dsd mbelib-* dsd-fme-*
 
 # ── csdr (ha7ilm) — wideband channelizer for multi-channel capture ────────────
 # csdr's Makefile picks 32-bit ARM NEON flags (-mfpu=neon, -march=armv7-a) on any non-x86 CPU; 64-bit ARM

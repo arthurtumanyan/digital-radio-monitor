@@ -131,10 +131,10 @@ sudo sysctl -p /etc/sysctl.d/90-digital-radio-monitor-pipes.conf
 
 ## DMR+ (repeater + direct mode) and the pinned dsd-fme
 
-The image builds dsd-fme pinned in `Dockerfile` (`DSDFME_REPO` / `DSDFME_REV`, with `MBELIB_REV`): the upstream
-`audio_work` branch plus three fixes sent upstream (link control with a bad CRC no longer sets the talkgroup or radio
-ID, the event log gives each call's frequency when scanning or trunking, no ppm warning at 0), with
-`patches/dsd-fme-dm-timeslot.patch` applied. The decoder mode `dmrplus`
+The image builds dsd-fme pinned in `Dockerfile` (`DSDFME_REPO` / `DSDFME_REV`, with `MBELIB_REV`) from the
+`audio_work` branch of arthurtumanyan/dsd-fme, which carries the fixes merged upstream for this project: link control
+with a bad CRC no longer sets the talkgroup or radio ID, the event log gives each call's frequency when scanning or
+trunking, no ppm warning at 0, and the direct-mode timeslot in the sync line. The decoder mode `dmrplus`
 ("DMR+") runs this build with `-fs`: repeater (BS) and simplex / direct-mode (MS/DM) DMR, with direct-mode calls marked
 `| DM TS1/TS2` in the channel log. Recordings use the `dmrplus` token (`voice-446.3000M-dmrplus-48K-...`). Use it for
 single-frequency (non-repeater) radios.
@@ -183,7 +183,6 @@ This program is free software: it can be redistributed and/or modified under the
 License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
 version. It is distributed WITHOUT ANY WARRANTY; see [LICENSE](LICENSE) for details.
 
-`patches/dsd-fme-dm-timeslot.patch` modifies files of [dsd-fme](https://github.com/lwvmobile/dsd-fme) that are under the
-ISC license and keeps that license. dsd-fme, mbelib, csdr and the speech-to-text models are not part of this repository;
-they are downloaded at build or run time under their own licenses (the OhanASR model is CC BY-NC 4.0).
+dsd-fme ([ISC license](https://github.com/lwvmobile/dsd-fme)), mbelib, csdr and the speech-to-text models are not part
+of this repository; they are downloaded at build or run time under their own licenses (the OhanASR model is CC BY-NC 4.0).
 
