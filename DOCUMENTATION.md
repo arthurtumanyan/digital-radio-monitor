@@ -297,6 +297,8 @@ If no engine loads, transcription requests return HTTP 501 and the reason is log
 - **`budget` mode**: Uses the `small` int8 CPU model.
 - **`performance` mode**: Uses the `large-v3` float16 CUDA model on high-end hardware, falling back to CPU int8
   and then to `small` if loading fails.
+- Each recording is decoded in one pass at temperature 0, without feeding the previous segment's text back in, so a
+  noisy call does not trigger Whisper's re-decoding at higher temperatures.
 
 On 64-bit ARM (Raspberry Pi with a 64-bit OS) Whisper is installed and OhanASR is not, so every language, Armenian
 included, uses Whisper. Speech-to-text is disabled on 32-bit ARM; the system then runs in audio-archive-only mode.

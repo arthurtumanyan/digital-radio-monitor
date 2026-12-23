@@ -53,12 +53,12 @@ class FakeWhisperModel:
         self.placement = (device, compute_type, local_files_only)
         self.calls = []
 
-    def transcribe(self, path, language, beam_size, vad_filter):
-        self.calls.append((path, language, beam_size, vad_filter))
+    def transcribe(self, path, **options):
+        self.calls.append((path, options))
         segs = [types.SimpleNamespace(start=0.0, end=1.004, text=" hello"),
                 types.SimpleNamespace(start=1.2, end=2.04, text=" world "),
                 types.SimpleNamespace(start=2.04, end=2.04, text=" ")]
-        return iter(segs), types.SimpleNamespace(language=language, duration=2.04)
+        return iter(segs), types.SimpleNamespace(language=options["language"], duration=2.04)
 
 
 class EngineTestCase(unittest.TestCase):
@@ -169,7 +169,9 @@ class SelectionTests(EngineTestCase):
         result = engine.transcribe("/tmp/x.wav")
         self.assertEqual(result, stt.Transcript("hello  world", "ru", 2.0, "whisper",
                                                 ((0.0, 1.0, "hello"), (1.2, 2.04, "world"))))
-        self.assertEqual(engine.model.calls, [("/tmp/x.wav", "ru", 5, True)])
+        self.assertEqual(engine.model.calls, [("/tmp/x.wav", {
+            "language": "ru", "beam_size": 5, "vad_filter": True,
+            "temperature": 0.0, "condition_on_previous_text": False})])
 
     def test_performance_mode_picks_large_model(self):
         self.install_whisper()
