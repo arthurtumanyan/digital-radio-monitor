@@ -73,7 +73,11 @@ class WhisperEngine:
         raise EngineUnavailable("no Whisper model could be loaded: " + "; ".join(errors))
 
     def transcribe(self, path: str) -> Transcript:
-        segs, info = self.model.transcribe(path, language=self.language, beam_size=5, vad_filter=True)
+        # One pass at temperature 0: when the first try comes out repetitive, faster-whisper's default re-decodes the
+        # audio at five more temperatures, which turned a 6 s Armenian call into 7 minutes on a Raspberry Pi 5.
+        # Not feeding the previous segment's text back in keeps one bad segment from repeating into the next.
+        segs, info = self.model.transcribe(path, language=self.language, beam_size=5, vad_filter=True,
+                                           temperature=0.0, condition_on_previous_text=False)
         segs = list(segs)
         text = " ".join(s.text for s in segs).strip()
         timed = tuple((round(s.start, 2), round(s.end, 2), s.text.strip()) for s in segs if s.text.strip())
